@@ -30,7 +30,7 @@ Manager, shadow performance, CLI, MCP and docs.
   == GO`. New dashboard routes `/smalls`, `/mind-move`, `/api/smalls`,
   `/api/mind-move`; `/refresh` regenerates all five slates; top nav gains **Smalls**
   and **Mind Move** tabs; Strategy Summary covers 6 strategies.
-- **Tests**: 125 unit + 37 integration (161 total). New `smalls_cli_slate_risk_caps_schema_and_ledger`
+- **Tests**: 125 unit + 37 integration (162 total). New `smalls_cli_slate_risk_caps_schema_and_ledger`
   and `mind_move_falls_back_to_mind_map_and_uses_ai_picks_when_available`, plus
   `manager_candidates_reads_smalls_and_mind_move_go_plays`, Smalls own-setup mind
   review and small-account price-cap coverage, `smalls_size_caps_risk_and_position`,
