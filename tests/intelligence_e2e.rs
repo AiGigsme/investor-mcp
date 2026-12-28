@@ -237,6 +237,11 @@ fn dashboard_serves_the_page_and_shares_the_tool_path() {
     assert_eq!(code, "200");
     assert!(page.contains("id=\"ti-check\"") && page.contains("href=\"/robinhood\""));
     assert!(page.contains("id=\"ti-history-btn\"") && page.contains("loadHistory"));
+    assert!(
+        page.contains("ti-guide")
+            && page.contains("ti-ai-grid")
+            && page.contains("Which strategies line up")
+    );
     let body =
         json!({"symbol": "NFLX", "entry": px, "target": px + 2.0, "stop": px - 2.0}).to_string();
     let (code, b) = send("POST", "/api/trade-check", &body);

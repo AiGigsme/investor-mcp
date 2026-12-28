@@ -16,7 +16,7 @@
   function leaf(n){
     var b=el('button','mm-leaf'+(n.rule||n.strategy?'':' info')+(marks[n.id]?' '+marks[n.id]:''),n.label);
     b.type='button'; b.onclick=function(){ show(n); };
-    if(marks[n.id]) b.setAttribute('aria-label',n.label+(marks[n.id]==='pass'?', passed':', failed'));
+    if(marks[n.id]) b.setAttribute('aria-label',n.label+({pass:', passed',fail:', failed',warn:', caution'}[marks[n.id]]||''));
     return b;
   }
   function place(e,x,y,w,h){ e.style.left=x+'px'; e.style.top=y+'px'; e.style.width=w+'px'; e.style.height=h+'px'; return e; }
@@ -70,8 +70,17 @@
   function light(res){
     marks={}; notes={};
     (res.checks||[]).forEach(function(c){ notes[c.node]=c.message; if(c.status!=='UNKNOWN') marks[c.node]=c.status.toLowerCase(); });
-    var r=res.research||{}; if(r.status==='ok'){ marks['live-research']=r.verdict==='CONFIRM'?'pass':'fail'; notes['live-research']=r.summary; }
-    (res.strategies_live_now||(res.strategy?[res.strategy]:[])).forEach(function(s){ marks[s.id]='pass'; notes[s.id]='Conditions are met on '+res.symbol+' now.'; });
+    var r=res.research||{}; if(r.status==='ok'){ marks['live-research']=r.verdict==='CONFIRM'?'pass':(r.verdict==='CAUTION'?'warn':'fail'); notes['live-research']=r.summary; }
+    if(res.mode==='symbol_scan' && Array.isArray(res.strategies)){
+      res.strategies.forEach(function(s){
+        marks[s.id]=s.lines_up?'pass':(s.active?'warn':'fail');
+        notes[s.id]=s.lines_up?('Lines up on '+res.symbol+' now.'):(s.active?('Conditions are live on '+res.symbol+' but the own-history replay did not confirm it.'):('Not live on '+res.symbol+' now — conditions do not line up for this strategy.'));
+      });
+    } else {
+      var live=(res.strategies_live_now||(res.strategy?[res.strategy]:[])), liveIds={};
+      live.forEach(function(s){ liveIds[s.id]=true; marks[s.id]='pass'; notes[s.id]='Conditions are met on '+res.symbol+' now.'; });
+      if(res.symbol){ (MAP.strategies||[]).forEach(function(s){ if(!liveIds[s.id]){ marks[s.id]='fail'; notes[s.id]='Conditions are not met on '+res.symbol+' now.'; } }); }
+    }
     $('ti-map-title').textContent='How '+res.symbol+' scored on the map'; draw();
   }
   draw(); last=$('ti-canvas').clientWidth;
@@ -127,17 +136,103 @@
     }
     return d;
   }
+  function aiState(status,verdict){
+    var st=String(status||''), v=String(verdict||'').toUpperCase();
+    if(st==='ok'){
+      if(v==='CONFIRM') return {tone:'ok',mark:'✓',label:'CONFIRM'};
+      if(v==='AVOID') return {tone:'bad',mark:'✗',label:'AVOID'};
+      return {tone:'warn',mark:'!',label:'CAUTION'};
+    }
+    if(st==='off') return {tone:'off',mark:'–',label:'AI off'};
+    if(st==='no_key') return {tone:'off',mark:'–',label:'no key'};
+    if(st==='missing') return {tone:'off',mark:'–',label:'not used'};
+    if(st==='error'||st==='unreadable') return {tone:'warn',mark:'!',label:'not checked'};
+    return {tone:'off',mark:'–',label:'not checked'};
+  }
+  function aiTile(name,sub,status,verdict,detail){
+    var st=aiState(status,verdict);
+    var tile=el('div','ti-ai-tile '+st.tone);
+    if(detail) tile.title=detail;
+    var top=el('div','ti-ai-top');
+    top.appendChild(el('span','ti-ai-mark',st.mark));
+    top.appendChild(el('span','ti-ai-name',name));
+    tile.appendChild(top);
+    tile.appendChild(el('div','ti-ai-verdict',sub+' · '+st.label));
+    return tile;
+  }
+  function guidance(r){
+    var v=String(r.verdict||'').toUpperCase();
+    var tone=v==='GO'?'go':(v==='NO_GO'?'no':'warn');
+    var mark=v==='GO'?'✓':(v==='NO_GO'?'✗':'!');
+    var label=v==='GO'?'GO':(v==='NO_GO'?'NO_GO':'ADJUST');
+    var desc=v==='GO'?'Green light — rules and history pass.'
+      :(v==='NO_GO'?'No — not right for this strategy right now.'
+      :'Caution — not a green light; wait or change the plan.');
+    var box=el('div','ti-guide '+tone);
+    var left=el('div','ti-guide-left');
+    left.appendChild(el('div','ti-guide-title','Trade mind verdict'));
+    var vb=el('div','ti-verdict-block');
+    vb.appendChild(el('div','ti-big-mark',mark));
+    var vt=el('div');
+    vt.appendChild(el('div','ti-guide-verdict',label));
+    vt.appendChild(el('div','ti-guide-desc',desc));
+    vb.appendChild(vt); left.appendChild(vb);
+    var score=Number(r.score);
+    if(r.score!==null&&r.score!==undefined&&isFinite(score)){
+      var track=el('div','ti-bar-track');
+      var fill=el('div','ti-bar-fill');
+      fill.style.width=Math.max(0,Math.min(100,score))+'%';
+      track.appendChild(fill); left.appendChild(track);
+      left.appendChild(el('div','ti-guide-caption','Rules score '+Math.round(score)+'/100'));
+    }
+    if(r.mode==='symbol_scan'){
+      var n=Number(r.lines_up_count||0), a=Number(r.active_count||0);
+      left.appendChild(el('div','ti-guide-counts', n? (n+' strateg'+(n===1?'y':'ies')+' line'+(n===1?'s':'')+' up') : ('No strategy lines up'+(a?(' · '+a+' condition'+(a===1?'':'s')+' live, not confirmed'):'')) ));
+    }
+    box.appendChild(left);
+    var right=el('div','ti-guide-right');
+    right.appendChild(el('div','ti-guide-title','AI panel — each provider'));
+    var grid=el('div','ti-ai-grid'), seen=[];
+    var res=r.research||{};
+    grid.appendChild(aiTile('Perplexity','Live news',res.status,res.verdict,res.summary||res.message||''));
+    (r.second_opinions||[]).forEach(function(o){
+      var nm=o.name||'Blind reviewer';
+      seen.push(nm.toLowerCase());
+      grid.appendChild(aiTile(nm,'Blind review',o.status,o.verdict,o.summary||o.message||''));
+    });
+    [['Muse 1.1','muse'],['xAI (Grok)','xai'],['OpenCode Go','opencode']].forEach(function(w){
+      if(!seen.some(function(k){ return k.indexOf(w[1])>=0; })) grid.appendChild(aiTile(w[0],'Blind review','missing','',''));
+    });
+    right.appendChild(grid);
+    box.appendChild(right);
+    return box;
+  }
   function strategyScan(r){
     var d=el('div');
     d.appendChild(el('h3','','Which strategies line up'));
-    var ul=el('ul','ti-list');
+    var list=el('div','ti-strat-list');
     (r.strategies||[]).forEach(function(s){
-      var tone=s.lines_up?'pass':(s.active?'note':(s.verdict==='NO_GO'?'fail':'unknown'));
-      var tag=s.lines_up?'LINES UP':(s.active?'conditions live, history not confirmed':'not live now');
+      var val=String(s.verdict||'');
+      var tone=s.lines_up?'go':(s.active?'warn':(val==='NO_GO'?'no':'off'));
+      var mark=s.lines_up?'✓':(s.active?'!':(val==='NO_GO'?'✗':'–'));
+      var tag=s.lines_up?'LINES UP':(s.active?'CAUTION · conditions live, history not confirmed':(val==='NO_GO'?'NO · not right for this strategy':'not live now'));
+      var row=el('div','ti-strat-row '+tone);
+      var head=el('div','ti-strat-head');
+      head.appendChild(el('span','ti-strat-mark',mark));
+      head.appendChild(el('span','ti-strat-name',s.label));
+      head.appendChild(el('span','ti-strat-tag',tag));
+      var sc=Number(s.score);
+      if(s.score!==null&&s.score!==undefined&&isFinite(sc)) head.appendChild(el('span','ti-strat-score',Math.round(sc)+'/100'));
+      row.appendChild(head);
+      if(s.score!==null&&s.score!==undefined&&isFinite(sc)){
+        var track=el('div','ti-bar-track'), fill=el('div','ti-bar-fill');
+        fill.style.width=Math.max(0,Math.min(100,sc))+'%'; track.appendChild(fill); row.appendChild(track);
+      }
       var p=s.plan||{};
-      ul.appendChild(el('li',tone,s.label+' — '+tag+'. Verdict '+s.verdict+' ('+s.score+'/100). '+s.summary+' Plan: '+(p.order||'')+' at '+usd(p.entry)+', target '+usd(p.target)+', stop '+usd(p.stop)+', out by '+(p.exit_by||'—')+'.'));
+      row.appendChild(el('div','ti-strat-detail','Verdict '+val+'. '+(s.summary||'')+' Plan: '+(p.order||'')+' at '+usd(p.entry)+', target '+usd(p.target)+', stop '+usd(p.stop)+', out by '+(p.exit_by||'—')+'.'));
+      list.appendChild(row);
     });
-    d.appendChild(ul);
+    d.appendChild(list);
     var saved=r.saved_plays||[];
     if(saved.length){
       d.appendChild(el('h3','','Saved slate plays mentioning '+r.symbol));
@@ -155,6 +250,7 @@
     var c=el('article','ti-card ti-res '+({GO:'go',NO_GO:'no'}[r.verdict]||''));
     c.appendChild(el('p','ti-verdict',r.headline));
     c.appendChild(el('p','ti-sub',r.symbol+' last '+usd(r.last_price)+'. It moves about '+usd(r.average_daily_range)+' on an average day.'+(r.earnings?' Next earnings: '+r.earnings+'.':'')));
+    c.appendChild(guidance(r));
     if((r.notes||[]).length){ var ul=el('ul','ti-list'); r.notes.forEach(function(n){ ul.appendChild(el('li','note',n)); }); c.appendChild(ul); }
     if(r.mode==='symbol_scan') c.appendChild(strategyScan(r));
     var g=el('div','ti-cols'), a=el('div'), b=el('div'); g.appendChild(a); g.appendChild(b); c.appendChild(g);

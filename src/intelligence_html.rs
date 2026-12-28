@@ -115,6 +115,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn intelligence_js_parses_when_node_is_available() {
+        if std::process::Command::new("node")
+            .arg("--version")
+            .output()
+            .map(|o| !o.status.success())
+            .unwrap_or(true)
+        {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("intelligence.js");
+        std::fs::write(&path, PAGE_JS).unwrap();
+        let out = std::process::Command::new("node")
+            .arg("--check")
+            .arg(&path)
+            .output()
+            .expect("run node --check");
+        assert!(
+            out.status.success(),
+            "intelligence.js syntax error:\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    #[test]
     fn page_embeds_the_map_safely() {
         let mut m = knowledge::builtin();
         m.nodes[0].claim = "</script><script>alert(1)</script>".into();

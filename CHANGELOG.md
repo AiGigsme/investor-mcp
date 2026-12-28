@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.10.3 — 2026-12-28
+
+- **Visual guidance in Check a trade results**: the `/intelligence` result card now
+  opens with a colored verdict panel (green ✓ **GO**, amber ! **ADJUST** with
+  "caution — not a green light", red ✗ **NO_GO** with "not right for this strategy"),
+  a rules-score bar, and a per-provider **AI panel** listing each model as its own
+  colored tile: Perplexity live news plus Muse 1.1 / xAI (Grok) / OpenCode Go blind
+  reviews, each with ✓ CONFIRM, ! CAUTION, ✗ AVOID or – not checked/off. Missing
+  providers from a saved/partial run appear as grey "not used" tiles.
+- **Strategy lineup blocks**: each scanned knowledge-map strategy gets a colored block
+  (green ✓ LINES UP, amber ! CAUTION — conditions live but history not confirmed,
+  red ✗ NO — not right for this strategy, grey – not live now) with a score bar and
+  compact verdict/summary/plan detail instead of a plain text list.
+- **Map colors**: the knowledge-map strategy nodes now color green/amber/red for
+  lines up / caution / not live (previously only active strategies turned green),
+  with amber leaf + connection styles; strategy notes explain why when clicked.
+- CSS for `ti-guide`, `ti-ai-*`, `ti-strat-*` and map `warn`; JS `guidance()`,
+  `aiTile()`, `aiState()`, updated `strategyScan()`/`light()`. Added
+  `intelligence_js_parses_when_node_is_available` (`node --check` on `intelligence.js`);
+  page test checks the guidance/scan markup hooks. README/guide updated.
+- Tests: 128 unit + 39 integration (167 total).
+
 ## 0.10.2 — 2026-12-28
 
 - **Check history button**: every completed `trade_check` run (ticker-only strategy scan
