@@ -42,17 +42,17 @@ Trade Intelligence pipeline before it is shown: knowledge-map rules (from
 `knowledge/trading_map.json` plus `~/.investor-mcp/knowledge/`), own-history replay on
 the stock's daily bars after costs (ambiguous days count as a loss), and — when keys
 are saved — Perplexity live-event research plus blind Muse/Grok second opinions (ticker
-hidden; AI can only lower a verdict). NO_GO candidates are dropped and replaced by the
-next best affordable candidate; each surviving play carries a `mind` block (verdict GO /
-ADJUST, score, evidence, failed checks, live research, blind views) rendered on its
-card and an `account_fit` block.
+hidden; AI can only lower a verdict). The replay uses only past days when the stock showed the same
+setup. Candidates that lost money, have no matching history, are vetoed or cannot be checked
+are replaced by the next one, up to 40 checked. **A slate can have fewer than seven plays, or
+none; tell the user why instead of filling the gap.** Grades: A = clean pass, beats buying on
+any day, and better than luck; B = the first two; C = the rest. Each play carries `mind` and
+`account_fit`; `mind.rejected` on the slate lists every rejection with its reason.
 - Account size is read (read-only) from the signed-in agentic Robinhood MCP account,
   falling back to the $10,000 example; override with `INVESTOR_ACCOUNT_SIZE`.
-- Volume concept: affordable shares let the account hold many shares (100 shares x a
-  $1–3 move beats 1 share of an expensive stock x the same move). 7 Plays now scans
-  the ~190-stock `SWING_UNIVERSE` plus liquid ETFs and movers, skips names above
-  `account x 25% / 5 shares` when enough affordable plays exist, boosts affordable names,
-  and reports suggested whole shares, gain at target, loss at stop and gain per $1 move.
+- Position size: whole shares inside both 1% risk and 25% of the account. All three slates skip
+  shares priced above `account x 25% / 5`. Judge moves in percent: a $1 move is 18% of a
+  $5.50 stock and 0.1% of an $800 one, so a low share price is not an advantage by itself.
 - Switches: `INVESTOR_TRADE_MIND=off` disables automatic review; `INVESTOR_TRADE_MIND_AI=0`
   keeps rules+replay but skips paid AI calls; `INVESTOR_MAX_PRICE` overrides the cap.
 - Manual tools remain: `investor-mcp check "buy 50 AAPL at 190, sell at 192.50, stop 188.75"`,
@@ -147,7 +147,7 @@ AI answers can be wrong, stale or hallucinate; verify facts and citations before
 
 pub const SEVEN_PLAYS: &str = r#"# The daily 7 Plays slate
 
-`investor-mcp` can give you **seven actionable stock/ETF trade plans for every trading
+`investor-mcp` can give you **up to seven actionable stock/ETF trade plans for every trading
 day**, even without an MCP client:
 - CLI: `investor-mcp playbook` (add `--open` for the card view, `--refresh` for a fresh slate)
 - Local app: `investor-mcp dashboard --open` -> http://127.0.0.1:8787/

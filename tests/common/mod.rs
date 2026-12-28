@@ -106,6 +106,9 @@ impl FakeServer {
             ("INVESTOR_KALSHI_BASE".into(), self.base.clone()),
             ("INVESTOR_STOCKTWITS_BASE".into(), self.base.clone()),
             ("INVESTOR_GOOGLE_NEWS_BASE".into(), self.base.clone()),
+            // Off by default here: these fixtures cannot fill a reviewed slate,
+            // and tests of the review switch it on.
+            ("INVESTOR_TRADE_MIND".into(), "off".into()),
             ("INVESTOR_XAI_BASE".into(), format!("{}/v1", self.base)),
             ("INVESTOR_PERPLEXITY_BASE".into(), self.base.clone()),
             ("INVESTOR_MUSE_BASE".into(), format!("{}/v1", self.base)),

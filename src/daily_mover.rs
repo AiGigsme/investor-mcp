@@ -2,7 +2,7 @@
 //! daily swings, traded as same-session dip / breakout plays that exit before
 //! the close (no overnight hold). Long-only, heuristic research plans.
 
-use crate::analysis::build_stock_analysis;
+use crate::analysis::{analysis_on_day, build_stock_analysis};
 use crate::config::Config;
 use crate::http::HttpClient;
 use crate::indicators::Bar;
@@ -180,6 +180,7 @@ fn assign_slots(ranked: &[(String, &'static str, f64)]) -> Vec<Slot> {
 
 type MoverAnalysis = (String, Result<(Value, MoverStats), String>);
 
+#[derive(Clone)]
 struct MoverCandidate {
     symbol: String,
     analysis: Value,
@@ -271,6 +272,58 @@ fn classify(symbol: &str, analysis: &Value, stats: MoverStats, mover_score: f64)
     }
 }
 
+/// Apply the strategy's screen and pick a style, or `None` if the stock does
+/// not swing enough or is too thin.
+fn screen(symbol: &str, analysis: &Value, stats: MoverStats) -> Option<MoverCandidate> {
+    let price = f(analysis, &["price"]);
+    let qualifies = price >= 5.0
+        && stats.avg_range_20d >= 1.0
+        && stats.days_ge_1 >= 7
+        && stats.avg_dollar_volume_20d >= 20_000_000.0;
+    if !qualifies {
+        return None;
+    }
+    let range_score = if stats.avg_range_20d >= 4.0 {
+        100.0
+    } else if stats.avg_range_20d >= 3.0 {
+        90.0
+    } else if stats.avg_range_20d >= 2.0 {
+        80.0
+    } else if stats.avg_range_20d >= 1.5 {
+        70.0
+    } else {
+        55.0
+    };
+    let consistency = (stats.days_ge_1 as f64 / 20.0 * 100.0).min(100.0);
+    let liquidity = if stats.avg_dollar_volume_20d >= 500_000_000.0 {
+        100.0
+    } else if stats.avg_dollar_volume_20d >= 200_000_000.0 {
+        90.0
+    } else if stats.avg_dollar_volume_20d >= 100_000_000.0 {
+        80.0
+    } else if stats.avg_dollar_volume_20d >= 50_000_000.0 {
+        70.0
+    } else {
+        55.0
+    };
+    let vol_ann = f(analysis, &["volatility_annualized_pct"]);
+    let vol_score = clamp((vol_ann - 15.0) * 2.0, 10.0, 100.0);
+    let mover_score = 0.40 * range_score + 0.30 * consistency + 0.20 * liquidity + 0.10 * vol_score;
+    Some(classify(symbol, analysis, stats, mover_score))
+}
+
+/// Past days on which this strategy would have picked the same style.
+fn past_setup_days(c: &MoverCandidate, bars: &[Bar]) -> Vec<bool> {
+    (0..bars.len())
+        .map(|i| {
+            i >= 199
+                && analysis_on_day(&c.symbol, bars, i)
+                    .and_then(|a| screen(&c.symbol, &a, mover_stats(&bars[i - 199..=i])))
+                    .is_some_and(|p| p.style == c.style)
+        })
+        .collect()
+}
+
 /// Generate the Daily Mover slate for `session_date`.
 pub fn generate_daily_mover(
     cfg: &Config,
@@ -307,54 +360,20 @@ pub fn generate_daily_mover(
     let mut errors: Vec<Value> = Vec::new();
     let mut pool: Vec<MoverCandidate> = Vec::new();
     let mut screened = 0usize;
+    let mut expensive_skipped = 0usize;
+    let max_price = crate::orchestrator::max_share_price(account_size);
     for (sym, res) in results {
         match res {
             Ok((analysis, stats)) => {
                 analyses.push(analysis.clone());
                 screened += 1;
-                let price = f(&analysis, &["price"]);
-                let qualifies = price >= 5.0
-                    && stats.avg_range_20d >= 1.0
-                    && stats.days_ge_1 >= 7
-                    && stats.avg_dollar_volume_20d >= 20_000_000.0;
-                if !qualifies {
-                    continue;
+                if let Some(c) = screen(&sym, &analysis, stats) {
+                    if f(&analysis, &["price"]) > max_price {
+                        expensive_skipped += 1;
+                    } else {
+                        pool.push(c);
+                    }
                 }
-                let range_score = if stats.avg_range_20d >= 4.0 {
-                    100.0
-                } else if stats.avg_range_20d >= 3.0 {
-                    90.0
-                } else if stats.avg_range_20d >= 2.0 {
-                    80.0
-                } else if stats.avg_range_20d >= 1.5 {
-                    70.0
-                } else {
-                    55.0
-                };
-                let consistency = (stats.days_ge_1 as f64 / 20.0 * 100.0).min(100.0);
-                let liquidity = if stats.avg_dollar_volume_20d >= 500_000_000.0 {
-                    100.0
-                } else if stats.avg_dollar_volume_20d >= 200_000_000.0 {
-                    90.0
-                } else if stats.avg_dollar_volume_20d >= 100_000_000.0 {
-                    80.0
-                } else if stats.avg_dollar_volume_20d >= 50_000_000.0 {
-                    70.0
-                } else {
-                    55.0
-                };
-                let vol_ann = f(&analysis, &["volatility_annualized_pct"]);
-                let vol_score = clamp((vol_ann - 15.0) * 2.0, 10.0, 100.0);
-                let mover_score_raw =
-                    0.40 * range_score + 0.30 * consistency + 0.20 * liquidity + 0.10 * vol_score;
-                // Volume concept: affordable shares let a small account hold
-                // many shares, so a $1-3 daily move pays real money.
-                let shares_in_cap = (account_size * 0.25 / price.max(0.01)).floor().max(0.0);
-                let volume_bonus = (shares_in_cap.ln_1p() * 1.5).clamp(0.0, 6.0);
-                let mover_score = clamp(mover_score_raw + volume_bonus, 0.0, 100.0);
-                let mut cand = classify(&sym, &analysis, stats, mover_score);
-                cand.conviction = clamp(cand.conviction + volume_bonus, 0.0, 99.0);
-                pool.push(cand);
             }
             Err(e) => errors.push(json!({"symbol": sym, "error": e})),
         }
@@ -370,46 +389,65 @@ pub fn generate_daily_mover(
     let mut counts: std::collections::HashMap<&'static str, usize> =
         std::collections::HashMap::new();
     for c in &pool {
-        if chosen.len() >= 7 {
-            break;
-        }
-        if *counts.get(c.style).unwrap_or(&0) >= 3 {
-            continue;
-        }
-        *counts.entry(c.style).or_insert(0) += 1;
-        chosen.push(MoverCandidate {
-            symbol: c.symbol.clone(),
-            analysis: c.analysis.clone(),
-            stats: c.stats,
-            mover_score: c.mover_score,
-            style: c.style,
-            conviction: c.conviction,
-            thesis: c.thesis.clone(),
-        });
-    }
-    if chosen.len() < 7 {
-        for c in &pool {
-            if chosen.len() >= 7 {
-                break;
-            }
-            if chosen.iter().any(|x| x.symbol == c.symbol) {
-                continue;
-            }
-            chosen.push(MoverCandidate {
-                symbol: c.symbol.clone(),
-                analysis: c.analysis.clone(),
-                stats: c.stats,
-                mover_score: c.mover_score,
-                style: c.style,
-                conviction: c.conviction,
-                thesis: c.thesis.clone(),
-            });
+        let used = counts.entry(c.style).or_insert(0);
+        if chosen.len() < 7 && *used < 3 {
+            *used += 1;
+            chosen.push(c.clone());
         }
     }
+    // Everything else follows in order: it fills gaps and replaces rejections.
+    for c in &pool {
+        if !chosen.iter().any(|x| x.symbol == c.symbol) {
+            chosen.push(c.clone());
+        }
+    }
+    let mind_on = crate::orchestrator::mind_enabled();
+    let mind_ai = mind_on && crate::orchestrator::mind_ai_enabled();
+    let mut reviews: std::collections::HashMap<String, Value> = std::collections::HashMap::new();
+    let mut reviewed = crate::orchestrator::Reviewed {
+        kept: Vec::new(),
+        rejected: Vec::new(),
+        checked: 0,
+    };
+    if mind_on {
+        reviewed = crate::orchestrator::review_candidates(
+            &crate::orchestrator::SlateReview {
+                cfg,
+                http,
+                session: session_date,
+                account: account_size,
+                use_ai: mind_ai,
+                now,
+            },
+            &chosen,
+            7,
+            |_, _| true,
+            |c| {
+                build_mover_play(
+                    session_date,
+                    0,
+                    Slot::Morning,
+                    c,
+                    &Value::Null,
+                    &Value::Null,
+                    &generated_at,
+                    account_size,
+                    account_source,
+                )
+            },
+            past_setup_days,
+        );
+        let mut kept = Vec::new();
+        for (i, r) in reviewed.kept.drain(..) {
+            reviews.insert(chosen[i].symbol.clone(), r);
+            kept.push(chosen[i].clone());
+        }
+        chosen = kept;
+    }
+    chosen.truncate(7);
     chosen.sort_by(|a, b| {
         b.conviction
-            .partial_cmp(&a.conviction)
-            .unwrap_or(std::cmp::Ordering::Equal)
+            .total_cmp(&a.conviction)
             .then_with(|| a.symbol.cmp(&b.symbol))
     });
     let slots = assign_slots(
@@ -434,103 +472,29 @@ pub fn generate_daily_mover(
         (sym.clone(), playbook::enrich_symbol(cfg, http, sym, now))
     });
     let emap: std::collections::HashMap<String, (Value, Value)> = enriched.into_iter().collect();
-    let mind_on = crate::orchestrator::mind_enabled();
-    let mind_ai = mind_on && crate::orchestrator::mind_ai_enabled();
     let mut plays: Vec<Value> = Vec::new();
-    let mut rejected: Vec<Value> = Vec::new();
-    if mind_on {
-        let drafts: Vec<Value> = with_slots
-            .iter()
-            .enumerate()
-            .map(|(i, (c, slot))| {
-                let (sent, cat) = emap.get(&c.symbol).cloned().unwrap_or_else(|| {
-                    (
-                        json!({"error": "enrichment missing"}),
-                        json!({"error": "enrichment missing"}),
-                    )
-                });
-                build_mover_play(
-                    session_date,
-                    i + 1,
-                    *slot,
-                    c,
-                    &sent,
-                    &cat,
-                    &generated_at,
-                    account_size,
-                    account_source,
-                )
-            })
-            .collect();
-        let reviewed = playbook::parallel_map(&drafts, 4, |play| {
-            match crate::orchestrator::review_play(
-                cfg,
-                http,
-                session_date,
-                play,
-                Some(account_size),
-                1.0,
-                mind_ai,
-                now,
-            ) {
-                Ok(r) => r,
-                Err(e) => json!({
-                    "verdict": "ADJUST", "score": null,
-                    "headline": format!("Trade Intelligence could not check this play: {e}"),
-                    "evidence": null, "evidence_text": "", "checks": [], "notes": [],
-                    "suggestion": {"found": false, "text": "Check unavailable; play kept with caution."},
-                    "research": {"status": "error", "message": e},
-                    "second_opinions": [], "earnings": null,
-                    "checked_at_et": format_eastern(now)
-                }),
-            }
+    for (i, (c, slot)) in with_slots.iter().enumerate() {
+        let (sent, cat) = emap.get(&c.symbol).cloned().unwrap_or_else(|| {
+            (
+                json!({"error": "enrichment missing"}),
+                json!({"error": "enrichment missing"}),
+            )
         });
-        for ((c, _slot), mut play, r) in with_slots
-            .iter()
-            .zip(drafts)
-            .zip(reviewed)
-            .map(|((a, b), c)| (a, b, c))
-        {
-            let keep = crate::orchestrator::attach_review(
-                &mut play,
-                &r,
-                Some(account_size),
-                1.0,
-                account_source,
-            );
-            if keep {
-                plays.push(play);
-            } else {
-                rejected.push(json!({"symbol": c.symbol, "headline": r["headline"]}));
-            }
+        let mut play = build_mover_play(
+            session_date,
+            i + 1,
+            *slot,
+            c,
+            &sent,
+            &cat,
+            &generated_at,
+            account_size,
+            account_source,
+        );
+        if let Some(r) = reviews.get(&c.symbol) {
+            crate::orchestrator::attach_review(&mut play, r, account_source);
         }
-        // Renumber ranks/ids after any NO_GO removals.
-        for (i, p) in plays.iter_mut().enumerate() {
-            if let Some(o) = p.as_object_mut() {
-                o.insert("rank".into(), json!(i + 1));
-                o.insert("id".into(), json!(format!("{}-{:02}", session_date, i + 1)));
-            }
-        }
-    } else {
-        for (i, (c, slot)) in with_slots.iter().enumerate() {
-            let (sent, cat) = emap.get(&c.symbol).cloned().unwrap_or_else(|| {
-                (
-                    json!({"error": "enrichment missing"}),
-                    json!({"error": "enrichment missing"}),
-                )
-            });
-            plays.push(build_mover_play(
-                session_date,
-                i + 1,
-                *slot,
-                c,
-                &sent,
-                &cat,
-                &generated_at,
-                account_size,
-                account_source,
-            ));
-        }
+        plays.push(play);
     }
     let weekday = parse_date(session_date)
         .map(|(y, m, d)| weekday_name(weekday_from_days(crate::util::days_from_civil(y, m, d))))
@@ -566,7 +530,7 @@ pub fn generate_daily_mover(
                 "size": round_to(account_size, 2),
                 "source": account_source,
                 "max_share_price": round_to(crate::orchestrator::max_share_price(account_size), 2),
-                "volume_concept": "Affordable shares let a small account hold more shares so a $1-4 daily move pays real money."
+                "expensive_skipped": expensive_skipped
             },
             "criteria": {
                 "avg_daily_range_usd_20d_min": 1.0,
@@ -578,12 +542,7 @@ pub fn generate_daily_mover(
             "errors": errors,
             "warnings": warnings,
         },
-        "mind": {
-            "enabled": mind_on,
-            "ai_review": mind_ai,
-            "source": "Trade Intelligence (knowledge map + historical replay + blind AI second opinions)",
-            "rejected": rejected,
-        },
+        "mind": crate::orchestrator::mind_summary(mind_on, mind_ai, plays.len(), &reviewed),
         "plays": plays,
         "disclaimer": "Research plans only — not investment advice. Daily Mover uses public daily data and transparent technical heuristics; daily $ swings can reverse sharply, entries are conditional, and prices can gap through stops. Shadow-tracked performance is hypothetical. No real orders are placed by investor-mcp.",
         "source": "Robinhood public quotes & daily historicals, StockTwits public stream, Google News RSS",
@@ -724,9 +683,6 @@ fn build_mover_play(
         ),
     };
     let risk_pct = 1.0;
-    let sizing_risk = clean(account_size * risk_pct / 100.0);
-    let shares = clean(sizing_risk / risk);
-    let position_value = shares * reference;
     let exit_by = session_date.to_string();
     let paper_notional = clean((account_size * 0.25).clamp(1.0, 1000.0));
     let paper_hint = format!(
@@ -783,16 +739,7 @@ fn build_mover_play(
         "reward_risk_t1": round_to((t1 - reference) / risk, 2),
         "reward_risk_t2": round_to((t2 - reference) / risk, 2),
         "risk_per_share": round_to(risk, 4),
-        "sizing_example": {
-            "account_size": round_to(account_size, 2),
-            "account_source": account_source,
-            "risk_pct": risk_pct,
-            "risk_dollars": round_to(sizing_risk, 2),
-            "shares": round_to(shares, 2),
-            "position_value": round_to(position_value, 2),
-            "position_pct_of_account": round_to(position_value / account_size.max(1.0) * 100.0, 1),
-            "note": format!("Example only: risk 1% of a ${:.0} account if the stop is hit; fractional shares assumed for the example.", account_size),
-        },
+        "sizing_example": crate::orchestrator::sizing_example(account_size, account_source, risk_pct, reference, stop),
         "account_fit": crate::orchestrator::account_fit(account_size, risk_pct, reference, stop, t1),
         "entry_expires": format!("End of the {} window ({} ET) on {}", slot.label(), slot.end_hm(), session_date),
         "horizon_days": 1,

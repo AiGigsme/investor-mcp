@@ -254,133 +254,115 @@ fn set_env(env: &mut Vec<(String, String)>, key: &str, value: &str) {
     env.push((key.to_string(), value.to_string()));
 }
 
-#[test]
-fn seven_plays_wide_universe_volume_concept_and_wired_mind() {
-    let fake = FakeServer::start(market_router());
-    let dir = tempdir().unwrap();
-    let mut env = fake.env(dir.path());
-    set_env(&mut env, "INVESTOR_ACCOUNT_SIZE", "2000");
-    set_env(&mut env, "INVESTOR_TRADE_MIND_AI", "0");
-    let out = run_json(&["playbook", "--json", "--refresh"], &env, None);
-    let pb = &out["playbook"];
-    let plays = pb["plays"].as_array().unwrap();
-    assert_eq!(plays.len(), 7, "7 Plays must still fill seven slots");
-    // Wide universe: includes the ~190-stock sector spread + ETFs.
-    assert!(
-        pb["universe"]["scanned"].as_u64().unwrap() >= 150,
-        "universe too narrow: {}",
-        pb["universe"]["scanned"]
-    );
-    let account = &pb["universe"]["account"];
-    assert_eq!(account["size"], 2000.0);
-    assert_eq!(account["source"], "env:INVESTOR_ACCOUNT_SIZE");
-    assert_eq!(account["max_share_price"], 100.0);
-    assert!(pb["universe"]["expensive_skipped"].as_u64().unwrap() >= 1);
-    assert_eq!(pb["mind"]["enabled"], true);
-    assert_eq!(pb["mind"]["ai_review"], false);
-    for p in plays {
-        // Volume concept: only affordable shares (max $100 at a $2,000 account)
-        let price = p["snapshot"]["price"].as_f64().unwrap();
-        assert!(
-            price <= 100.0,
-            "{} priced ${price} above max $100",
-            p["symbol"]
-        );
-        let fit = &p["account_fit"];
-        assert_eq!(fit["account_size"], 2000.0);
-        assert_eq!(fit["risk_pct"], 1.0);
-        assert_eq!(fit["max_share_price_for_min_shares"], 100.0);
-        assert_eq!(fit["min_shares_required_for_fit"], 5.0);
-        assert!(fit["suggested_shares"].as_f64().unwrap() >= 1.0);
-        assert!(fit["dollar_gain_per_1usd_move"].as_f64().unwrap() >= 1.0);
-        assert!(fit["volume_note"].as_str().unwrap().contains("100 shares"));
-        let size = &p["sizing_example"];
-        assert_eq!(size["account_size"], 2000.0);
-        assert_eq!(size["account_source"], "env:INVESTOR_ACCOUNT_SIZE");
-        assert_eq!(size["risk_dollars"], 20.0);
-        // The Trade Intelligence mind ran on every play and kept it (GO/ADJUST).
-        let mind = &p["mind"];
-        assert_eq!(mind["source"], "Trade Intelligence");
-        let v = mind["verdict"].as_str().unwrap();
-        assert!(v == "GO" || v == "ADJUST", "{} verdict {v}", p["symbol"]);
-        assert!(mind["kept"].is_boolean());
-        assert!(mind["evidence_text"].is_string());
-        assert!(mind["checks"]
-            .as_array()
-            .map(|a| !a.is_empty())
-            .unwrap_or(false));
-        assert_eq!(mind["account_source"], "env:INVESTOR_ACCOUNT_SIZE");
+fn slate(cmd: &str, env: &[(String, String)]) -> Value {
+    let v = run_json(&[cmd, "--json", "--refresh"], env, None);
+    if cmd == "playbook" {
+        v["playbook"].clone()
+    } else {
+        v["slate"].clone()
     }
-    // The rendered page shows the mind block and the account-fit math.
-    let html = std::fs::read_to_string(out["paths"]["html"].as_str().unwrap()).unwrap();
-    assert!(html.contains("🧠 Trade Intelligence"), "mind block missing");
-    assert!(html.contains("Account fit"));
-    assert!(html.contains("100 shares"));
 }
 
 #[test]
-fn automatic_mind_ai_runs_on_every_slate_without_being_asked() {
+fn every_slate_shows_only_plays_whose_own_setup_made_money() {
+    let fake = FakeServer::start(market_router());
+    let mut shown = 0;
+    for cmd in ["playbook", "daily-mover", "ride-sell"] {
+        let dir = tempdir().unwrap();
+        let mut env = fake.env(dir.path());
+        set_env(&mut env, "INVESTOR_TRADE_MIND", "on");
+        let sl = slate(cmd, &env);
+        let plays = sl["plays"].as_array().unwrap();
+        let rejected = sl["mind"]["rejected"].as_array().unwrap();
+        let checked = sl["mind"]["checked"].as_u64().unwrap() as usize;
+        assert!(checked > 0, "{cmd} checked nothing");
+        assert_eq!(checked, plays.len() + rejected.len(), "{cmd}");
+        assert!(rejected
+            .iter()
+            .all(|r| !r["reason"].as_str().unwrap().is_empty()));
+        assert!(!sl["mind"]["summary"].as_str().unwrap().is_empty());
+        for p in plays {
+            shown += 1;
+            let m = &p["mind"];
+            assert_ne!(m["verdict"], "NO_GO");
+            assert!(
+                m["evidence"]["avg_r"].as_f64().unwrap() > 0.0,
+                "{cmd} {}",
+                p["symbol"]
+            );
+            assert!(m["evidence_text"].as_str().unwrap().contains("same setup"));
+            let grade = if m["beats_any_day"] != true {
+                "C"
+            } else {
+                match (
+                    m["verdict"].as_str().unwrap(),
+                    m["evidence"]["label"].as_str().unwrap(),
+                ) {
+                    ("GO", "SUPPORTIVE") => "A",
+                    ("GO", _) => "B",
+                    _ => "C",
+                }
+            };
+            assert_eq!(p["grade"], grade);
+            assert_eq!(
+                p["sizing_example"]["shares"],
+                p["account_fit"]["suggested_shares"]
+            );
+            assert!(
+                p["account_fit"]["position_pct_of_account"]
+                    .as_f64()
+                    .unwrap()
+                    <= 25.0
+            );
+        }
+    }
+    assert!(shown > 0, "fixtures should let at least one play through");
+}
+
+#[test]
+fn small_account_slates_respect_the_price_cap() {
+    let fake = FakeServer::start(market_router());
+    for cmd in ["playbook", "daily-mover", "ride-sell"] {
+        let dir = tempdir().unwrap();
+        let mut env = fake.env(dir.path());
+        set_env(&mut env, "INVESTOR_ACCOUNT_SIZE", "2000");
+        let sl = slate(cmd, &env);
+        assert_eq!(sl["universe"]["account"]["max_share_price"], 100.0, "{cmd}");
+        for p in sl["plays"].as_array().unwrap() {
+            assert!(
+                p["snapshot"]["price"].as_f64().unwrap() <= 100.0,
+                "{cmd} {}",
+                p["symbol"]
+            );
+        }
+    }
+}
+
+#[test]
+fn paid_ai_runs_only_on_candidates_that_passed_the_free_checks() {
     let fake = FakeServer::start(market_router());
     let dir = tempdir().unwrap();
     let mut env = model_env(&fake, dir.path());
+    set_env(&mut env, "INVESTOR_TRADE_MIND", "on");
     set_env(&mut env, "INVESTOR_TRADE_MIND_AI", "1");
-    set_env(&mut env, "INVESTOR_ACCOUNT_SIZE", "2000");
-    let out = run_json(&["playbook", "--json", "--refresh"], &env, None);
-    let pb = &out["playbook"];
-    assert_eq!(pb["mind"]["ai_review"], true);
-    let plays = pb["plays"].as_array().unwrap();
-    assert_eq!(plays.len(), 7);
-    let with_live = plays
+    let sl = slate("playbook", &env);
+    let plays = sl["plays"].as_array().unwrap();
+    assert!(!plays.is_empty());
+    let vetoed = sl["mind"]["rejected"]
+        .as_array()
+        .unwrap()
         .iter()
-        .filter(|p| p["mind"]["research"]["status"] == "ok")
+        .filter(|r| r["reason"].as_str().unwrap().contains("Live research"))
         .count();
-    assert!(with_live >= 1, "Perplexity live research was not wired in");
-    let with_panel = plays
-        .iter()
-        .filter(|p| {
-            p["mind"]["second_opinions"]
-                .as_array()
-                .map(|a| a.len() == 2)
-                .unwrap_or(false)
-        })
-        .count();
-    assert!(
-        with_panel >= 1,
-        "blind Muse/Grok reviewers were not wired in"
-    );
+    assert_eq!(agent_calls(&fake), plays.len() + vetoed);
     for p in plays {
-        assert_ne!(
-            p["mind"]["verdict"], "NO_GO",
-            "a vetoed play stayed in the slate"
-        );
-        if p["mind"]["research"]["status"] == "ok" {
-            assert_eq!(p["mind"]["research"]["verdict"], "CONFIRM");
-            assert!(!p["mind"]["research"]["citations"].is_null());
-        }
+        assert_eq!(p["mind"]["research"]["verdict"], "CONFIRM");
+        assert_eq!(p["mind"]["second_opinions"].as_array().unwrap().len(), 2);
     }
-    let reqs = fake.requests.lock().unwrap().clone();
-    assert!(
-        reqs.iter().filter(|r| r.contains("/v1/agent")).count() >= 1,
-        "Perplexity agent endpoint not called"
-    );
-    assert!(
-        reqs.iter()
-            .filter(|r| r.contains("/chat/completions"))
-            .count()
-            >= 2,
-        "blind reviewers not called"
-    );
-    // The second run reuses the saved slate; no extra AI calls unless refreshed.
-    let ai_calls = |reqs: &[String]| {
-        reqs.iter()
-            .filter(|r| r.contains("/v1/agent") || r.contains("/chat/completions"))
-            .count()
-    };
-    let before = ai_calls(&fake.requests.lock().unwrap());
-    let again = run_json(&["playbook", "--json"], &env, None);
-    assert_eq!(again["generated_now"], false);
-    assert_eq!(again["playbook"]["mind"]["ai_review"], true);
-    assert_eq!(ai_calls(&fake.requests.lock().unwrap()), before);
+    // The saved slate is reused without paying again.
+    let before = agent_calls(&fake);
+    run_json(&["playbook", "--json"], &env, None);
+    assert_eq!(agent_calls(&fake), before);
 }
 
 #[test]

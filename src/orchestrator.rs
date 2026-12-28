@@ -13,7 +13,9 @@ use crate::knowledge::{self, Check, Facts, KnowledgeMap, Setup, Severity, Status
 use crate::models::{self, ChatMessage};
 use crate::performance;
 use crate::playbook;
-use crate::replay::{backdrop, replay, round_trip_cost, Backdrop, Bracket, Evidence, Series};
+use crate::replay::{
+    backdrop, replay, replay_on, round_trip_cost, Backdrop, Bracket, Evidence, Series,
+};
 use crate::research::extract_json_object;
 use crate::ride_sell::{parse_earnings, sell_by_date};
 use crate::robinhood::{self, Quote};
@@ -261,7 +263,11 @@ impl Market {
 
 /// Up to five years of daily bars; falls back to one year if the long span is
 /// refused or comes back as weekly bars.
-fn daily_bars(cfg: &Config, http: &HttpClient, symbol: &str) -> Result<Vec<Bar>, String> {
+pub(crate) fn daily_bars(
+    cfg: &Config,
+    http: &HttpClient,
+    symbol: &str,
+) -> Result<Vec<Bar>, String> {
     let daily = |bars: &Vec<Bar>| {
         let n = bars.len();
         n >= 60 && days_between(&bars[n - 41].date, &bars[n - 1].date).is_some_and(|d| d <= 80)
@@ -698,6 +704,27 @@ fn judgement_json(j: &Judgement) -> Value {
     })
 }
 
+fn setup_sentence(e: &Evidence, any_day: &Evidence) -> String {
+    let base = evidence_sentence(e).replacen(
+        "Replayed on this stock from",
+        "Replayed only on past days when this stock showed the same setup, from",
+        1,
+    );
+    match (e.avg_r, any_day.avg_r) {
+        (Some(a), Some(b)) if a > b => {
+            format!(
+                "{base} Buying on any random day averaged {b:+.2}R, so the setup did better here."
+            )
+        }
+        (Some(_), Some(b)) => {
+            format!(
+                "{base} Buying on any random day averaged {b:+.2}R, so the setup added nothing."
+            )
+        }
+        _ => base,
+    }
+}
+
 fn evidence_sentence(e: &Evidence) -> String {
     let Some(avg) = e.avg_r else {
         return "No past trades matched this plan, so there is nothing to judge it on.".into();
@@ -972,6 +999,26 @@ pub fn check_trade(
     use_ai: bool,
     now: f64,
 ) -> Result<Value, String> {
+    check(cfg, http, idea, use_ai, now, None)
+}
+
+/// Which past days showed a slate play's setup, and how many candidates were
+/// screened to find it (the luck correction).
+struct SetupTest<'a> {
+    days: &'a (dyn Fn(&[Bar]) -> Vec<bool> + 'a),
+    trials: usize,
+}
+
+/// With a `setup`, history is replayed only on days that strategy would really
+/// have traded, and paid AI research runs only if the free checks pass.
+fn check(
+    cfg: &Config,
+    http: &HttpClient,
+    idea: &TradeIdea,
+    use_ai: bool,
+    now: f64,
+    setup_test: Option<SetupTest>,
+) -> Result<Value, String> {
     validate(idea)?;
     let symbol = robinhood::normalize_symbol(&idea.symbol)?;
     let map = knowledge::load(cfg);
@@ -1024,7 +1071,22 @@ pub fn check_trade(
         notes.push("Add a share count to check your position size.".into());
     }
 
-    let strategies = active(&map, &m);
+    let slate = setup_test.is_some();
+    let strategies = if slate { Vec::new() } else { active(&map, &m) };
+    let any_day = replay(&m.series, &plan.bracket(&m), &[], 1);
+    let history = match &setup_test {
+        None => any_day.clone(),
+        Some(t) => {
+            let days = (t.days)(&m.series.bars);
+            let hit = |i: usize| days.get(i).copied().unwrap_or(false);
+            replay_on(&m.series, &plan.bracket(&m), hit, t.trials)
+        }
+    };
+    let history_text = if slate {
+        setup_sentence(&history, &any_day)
+    } else {
+        evidence_sentence(&history)
+    };
     let yours = judge(
         &map,
         &m,
@@ -1032,14 +1094,14 @@ pub fn check_trade(
         idea.account,
         Some(&ev),
         &session,
-        replay(&m.series, &plan.bracket(&m), &[], 1),
+        history.clone(),
     );
 
     // Alternatives: the repaired plan, plus each strategy that is live today.
     let trials = strategies.len() + 2;
     let mut options: Vec<(Plan, Judgement, Option<&Strategy>, Vec<String>)> = Vec::new();
     let (fixed, changes) = repair(&m, &plan, idea);
-    if !changes.is_empty() {
+    if !slate && !changes.is_empty() {
         let j = judge(
             &map,
             &m,
@@ -1073,6 +1135,8 @@ pub fn check_trade(
     });
 
     let plan_json = plan.json(&session, idea.account);
+    let passed_free = yours.verdict > Verdict::NoGo && made_money(&yours.evidence);
+    let use_ai = use_ai && (!slate || passed_free);
     let ai = if use_ai {
         research_trade(cfg, &m, &plan_json, &yours, &ev, &session, None)
     } else {
@@ -1087,6 +1151,7 @@ pub fn check_trade(
     let mut out = judgement_json(&yours);
     out["verdict"] = json!(verdict.key());
     let suggestion = match better {
+        _ if slate => json!({"found": false, "text": ""}),
         // An event that vetoes the stock vetoes every version of the trade.
         _ if ai["verdict"] == "AVOID" => json!({
             "found": false,
@@ -1127,7 +1192,8 @@ pub fn check_trade(
         "average_daily_range": cents(m.atr),
         "headline": headline(&symbol, verdict, &yours, &ai),
         "plan": plan_json,
-        "evidence_text": evidence_sentence(&yours.evidence),
+        "evidence_text": history_text,
+        "beats_any_day": history.avg_r.zip(any_day.avg_r).is_some_and(|(a, b)| a > b),
         "strategies_live_now": strategies.iter().map(|s| strategy_json(s)).collect::<Vec<_>>(),
         "suggestion": suggestion,
         "research": ai,
@@ -1201,76 +1267,53 @@ pub fn max_share_price(account: f64) -> f64 {
     account * MAX_POSITION_PCT / 100.0 / MIN_SHARES
 }
 
-/// The share-count ("volume") view of a plan: with a small account, 100
-/// shares of a $20 stock and a $1–3 move matters far more than one share of an
-/// $800 stock and the same move. Whole-share sizing is used because resting
-/// limit orders do not take fractional shares.
+/// Whole shares that respect both limits: risk per trade and position size.
+/// Whole, because resting limit orders on fractional shares get cancelled.
+pub fn whole_shares(account: f64, risk_pct: f64, entry: f64, stop: f64) -> f64 {
+    let by_risk = account * risk_pct / 100.0 / (entry - stop).max(0.0001);
+    let by_size = account * MAX_POSITION_PCT / 100.0 / entry.max(0.01);
+    by_risk.min(by_size).floor().max(0.0)
+}
+
+/// What the plan means for this account. Percentages lead: a $1 move is 18% of
+/// a $5.50 stock and 0.1% of an $800 one, so dollars per share say nothing.
 pub fn account_fit(account: f64, risk_pct: f64, entry: f64, stop: f64, target: f64) -> Value {
-    let entry = entry.max(0.01);
-    let risk = (entry - stop).max(0.0001);
-    let reward = (target - entry).max(0.0);
-    let cap_shares = (account * MAX_POSITION_PCT / 100.0 / entry)
-        .floor()
-        .max(0.0);
-    let risk_shares = (account * risk_pct / 100.0 / risk).floor().max(0.0);
-    let shares = cap_shares.min(risk_shares);
-    let gain = shares * reward;
-    let loss = shares * risk;
+    let shares = whole_shares(account, risk_pct, entry, stop);
+    let gain = shares * (target - entry).max(0.0);
+    let loss = shares * (entry - stop).max(0.0);
+    let pct = |x: f64, of: f64| round_to(x / of.max(0.01) * 100.0, 2);
     json!({
         "account_size": round_to(account, 2),
         "risk_pct": risk_pct,
         "max_share_price_for_min_shares": round_to(max_share_price(account), 2),
         "min_shares_required_for_fit": MIN_SHARES,
-        "shares_in_position_cap": cap_shares,
-        "shares_at_risk_limit": risk_shares,
         "suggested_shares": shares,
         "position_value": round_to(shares * entry, 2),
-        "position_pct_of_account": round_to(shares * entry / account * 100.0, 2),
-        "target_move_per_share": round_to(reward, 2),
+        "position_pct_of_account": pct(shares * entry, account),
+        "target_move_pct": pct(target - entry, entry),
         "gain_at_target": round_to(gain, 2),
-        "gain_pct_of_account": round_to(gain / account * 100.0, 2),
+        "gain_pct_of_account": pct(gain, account),
         "loss_at_stop": round_to(loss, 2),
-        "loss_pct_of_account": round_to(loss / account * 100.0, 2),
-        "dollar_gain_per_1usd_move": round_to(shares, 2),
-        "volume_note": "Share count turns a $1-3 move into real money: 100 shares x $1 = $100, 1 share x $1 = $1. Affordable shares are preferred so the account can hold many shares, and whole shares are used because limit orders do not take fractions."
+        "loss_pct_of_account": pct(loss, account),
     })
 }
 
-/// Review an explicit long plan with the same rules + history + AI pipeline
-/// used by Trade Intelligence. Read-only; never places orders.
-#[allow(clippy::too_many_arguments)]
-pub fn review_plan(
-    cfg: &Config,
-    http: &HttpClient,
-    symbol: &str,
-    setup: Setup,
-    entry: f64,
-    stop: f64,
-    target: f64,
-    hold: usize,
-    account: Option<f64>,
-    risk_pct: f64,
-    use_ai: bool,
-    now: f64,
-) -> Result<Value, String> {
-    let risk = (entry - stop).max(0.0001);
-    let shares = account.map(|a| {
-        let by_risk = a * risk_pct / 100.0 / risk;
-        let by_size = a * MAX_POSITION_PCT / 100.0 / entry.max(0.01);
-        by_risk.min(by_size).floor()
-    });
-    let idea = TradeIdea {
-        symbol: symbol.to_string(),
-        shares: shares.filter(|s| *s > 0.0),
-        entry,
-        target,
-        stop: Some(stop),
-        hold: hold.clamp(1, 20),
-        account,
-        risk_pct,
-        setup: Some(setup),
-    };
-    check_trade(cfg, http, &idea, use_ai, now)
+/// The one sizing block every play card uses, so a card never shows two
+/// different share counts.
+pub fn sizing_example(account: f64, source: &str, risk_pct: f64, entry: f64, stop: f64) -> Value {
+    let shares = whole_shares(account, risk_pct, entry, stop);
+    json!({
+        "account_size": round_to(account, 2),
+        "account_source": source,
+        "risk_pct": risk_pct,
+        "risk_dollars": round_to(shares * (entry - stop).max(0.0), 2),
+        "shares": shares,
+        "position_value": round_to(shares * entry, 2),
+        "position_pct_of_account": round_to(shares * entry / account.max(1.0) * 100.0, 1),
+        "note": format!(
+            "Whole shares on a ${account:.0} account: at most {risk_pct}% lost at the stop and {MAX_POSITION_PCT:.0}% in one position."
+        ),
+    })
 }
 
 /// Trading sessions from `session` through `exit_by` inclusive (exchange
@@ -1300,19 +1343,9 @@ fn sessions_until(session: &str, exit_by: &str) -> usize {
     n.clamp(1, 20)
 }
 
-/// Run Trade Intelligence on one play JSON (any strategy) using its existing
-/// entry/stop/target/exit_by fields. Returns the full `check_trade` result.
-#[allow(clippy::too_many_arguments)]
-pub fn review_play(
-    cfg: &Config,
-    http: &HttpClient,
-    session: &str,
-    play: &Value,
-    account: Option<f64>,
-    risk_pct: f64,
-    use_ai: bool,
-    now: f64,
-) -> Result<Value, String> {
+/// Check one slate play from its own levels, replaying only the days its
+/// strategy would have picked.
+fn review_play(r: &SlateReview, play: &Value, test: SetupTest) -> Result<Value, String> {
     let symbol = play["symbol"].as_str().unwrap_or("");
     if symbol.is_empty() {
         return Err("play has no symbol".into());
@@ -1339,94 +1372,181 @@ pub fn review_play(
     let hold = if play["horizon_days"].as_i64() == Some(1) {
         1
     } else if let Some(eb) = play["exit_by"].as_str() {
-        sessions_until(session, eb)
+        sessions_until(r.session, eb)
     } else {
         1
     };
-    review_plan(
-        cfg, http, symbol, setup, entry, stop, target, hold, account, risk_pct, use_ai, now,
-    )
+    let shares = whole_shares(r.account, DEFAULT_RISK_PCT, entry, stop);
+    let idea = TradeIdea {
+        symbol: symbol.to_string(),
+        shares: Some(shares).filter(|s| *s > 0.0),
+        entry,
+        target,
+        stop: Some(stop),
+        hold: hold.clamp(1, 20),
+        account: Some(r.account),
+        risk_pct: DEFAULT_RISK_PCT,
+        setup: Some(setup),
+    };
+    check(r.cfg, r.http, &idea, r.use_ai, r.now, Some(test))
 }
 
-/// Whether a play should stay after the mind's review. NO_GO is dropped, and
-/// an ADJUST that failed the positive-history check is dropped too (the app
-/// should skip/rotate to a better candidate instead of showing a plan the
-/// replay says lost money). Lesser warnings stay as ADJUST.
-pub fn mind_keeps(review: &Value) -> bool {
-    match review["verdict"].as_str().unwrap_or("ADJUST") {
-        "NO_GO" => false,
-        "GO" => true,
-        _ => !review["checks"].as_array().is_some_and(|arr| {
-            arr.iter()
-                .any(|c| c["node"] == "positive-history" && c["status"] == "FAIL")
-        }),
+/// Shared inputs for reviewing one slate.
+pub struct SlateReview<'a> {
+    pub cfg: &'a Config,
+    pub http: &'a HttpClient,
+    pub session: &'a str,
+    pub account: f64,
+    pub use_ai: bool,
+    pub now: f64,
+}
+
+pub struct Reviewed {
+    /// Index into the candidate list, with its review, in candidate order.
+    pub kept: Vec<(usize, Value)>,
+    pub rejected: Vec<Value>,
+    pub checked: usize,
+}
+
+/// Most candidates one slate will check before giving up on filling it.
+const MAX_REVIEWS: usize = 40;
+
+/// Why a review rules a play out, or `None` to keep it. Losing money in the
+/// replay, having no matching history and failing to run are all rejections:
+/// a slate comes up short rather than padding itself.
+fn rejection(review: &Result<Value, String>) -> Option<String> {
+    let r = match review {
+        Ok(r) => r,
+        Err(e) => return Some(format!("Could not be checked: {e}")),
+    };
+    if r["verdict"] == "NO_GO" {
+        return Some(r["headline"].as_str().unwrap_or("Vetoed.").to_string());
+    }
+    match r["evidence"]["avg_r"].as_f64() {
+        Some(x) if x > 0.0 => None,
+        Some(_) => Some(
+            r["evidence_text"]
+                .as_str()
+                .unwrap_or("It lost money.")
+                .to_string(),
+        ),
+        None => Some("This stock has no past days with the same setup to judge it on.".into()),
     }
 }
 
-/// Attach the mind's verdict, evidence, AI notes and account-fit/volume view
-/// to a play. Returns false when the mind says the play should be dropped or
-/// replaced (NO_GO, or ADJUST with a losing replay history).
-pub fn attach_review(
-    play: &mut Value,
-    review: &Value,
-    account: Option<f64>,
-    risk_pct: f64,
-    account_source: &str,
-) -> bool {
-    let verdict = review["verdict"].as_str().unwrap_or("ADJUST");
-    let keep = mind_keeps(review);
-    let entry_price = play["entry"]["reference"].as_f64().unwrap_or(0.0);
-    let stop = play["stop"].as_f64().unwrap_or(0.0);
-    let target = play["target_1"].as_f64().unwrap_or(0.0);
-    let fit = account.map(|a| account_fit(a, risk_pct, entry_price, stop, target));
-    if let Some(obj) = play.as_object_mut() {
-        let mut mind = json!({
-            "source": "Trade Intelligence",
-            "verdict": verdict,
-            "score": review["score"],
-            "headline": review["headline"],
-            "evidence": review["evidence"],
-            "evidence_text": review["evidence_text"],
-            "checks": review["checks"],
-            "suggestion": review["suggestion"],
-            "research": review["research"],
-            "second_opinions": review["second_opinions"],
-            "notes": review["notes"],
-            "earnings": review["earnings"],
-            "checked_at_et": review["checked_at_et"],
-            "account_source": account_source
+/// Work down `candidates` (best first) until `want` pass, replacing each
+/// rejection with the next one that `can_add` allows beside those kept.
+pub fn review_candidates<T: Sync>(
+    r: &SlateReview,
+    candidates: &[T],
+    want: usize,
+    can_add: impl Fn(&[usize], usize) -> bool,
+    draft: impl Fn(&T) -> Value + Sync,
+    setup_days: impl Fn(&T, &[Bar]) -> Vec<bool> + Sync,
+) -> Reviewed {
+    let mut waiting: Vec<usize> = (0..candidates.len()).collect();
+    let mut out = Reviewed {
+        kept: Vec::new(),
+        rejected: Vec::new(),
+        checked: 0,
+    };
+    while out.kept.len() < want && out.checked < MAX_REVIEWS {
+        let mut together: Vec<usize> = out.kept.iter().map(|k| k.0).collect();
+        let mut batch: Vec<usize> = Vec::new();
+        for i in &waiting {
+            if together.len() >= want || out.checked + batch.len() >= MAX_REVIEWS {
+                break;
+            }
+            if can_add(&together, *i) {
+                together.push(*i);
+                batch.push(*i);
+            }
+        }
+        if batch.is_empty() {
+            break;
+        }
+        waiting.retain(|i| !batch.contains(i));
+        out.checked += batch.len();
+        let reviews = playbook::parallel_map(&batch, 4, |i| {
+            let c = &candidates[*i];
+            let play = draft(c);
+            let days = |bars: &[Bar]| setup_days(c, bars);
+            let test = SetupTest {
+                days: &days,
+                trials: candidates.len(),
+            };
+            (play["symbol"].clone(), review_play(r, &play, test))
         });
-        if let Some(objm) = mind.as_object_mut() {
-            objm.insert("kept".into(), json!(keep));
+        for (i, (symbol, review)) in batch.into_iter().zip(reviews) {
+            match (rejection(&review), review) {
+                (None, Ok(v)) => out.kept.push((i, v)),
+                (why, _) => out.rejected.push(json!({"symbol": symbol, "reason": why})),
+            }
         }
-        obj.insert("mind".into(), mind);
-        if let Some(f) = fit {
-            obj.insert("account_fit".into(), f);
-        }
-        let old_conv = obj
-            .get("conviction")
-            .and_then(|v| v.as_f64())
-            .unwrap_or(0.0);
-        let new_conv = crate::util::clamp(
-            match verdict {
-                "GO" => old_conv + 6.0,
-                "NO_GO" => old_conv - 30.0,
-                _ => old_conv - 4.0,
-            },
-            0.0,
-            99.0,
-        );
-        obj.insert("conviction".into(), json!(new_conv));
-        let grade = if new_conv >= 80.0 {
-            "A"
-        } else if new_conv >= 64.0 {
-            "B"
-        } else {
-            "C"
-        };
-        obj.insert("grade".into(), json!(grade));
     }
-    keep
+    out.kept.sort_by_key(|k| k.0);
+    out
+}
+
+/// The slate-level summary block, also shown at the top of the page.
+pub fn mind_summary(on: bool, use_ai: bool, shown: usize, reviewed: &Reviewed) -> Value {
+    let n = reviewed.rejected.len();
+    let text = if !on {
+        String::new()
+    } else if shown == 0 {
+        format!("No plays today. All {n} candidates checked were rejected.")
+    } else if shown < 7 {
+        format!("{shown} of 7 slots filled. {n} other candidates were checked and rejected, and nothing else qualified.")
+    } else {
+        format!("All 7 slots filled. {n} candidates were rejected along the way.")
+    };
+    json!({
+        "enabled": on,
+        "ai_review": use_ai,
+        "source": "Trade Intelligence: rules, a replay of the same setup on past days, then live news and blind AI reviews",
+        "summary": text,
+        "checked": reviewed.checked,
+        "rejected": reviewed.rejected,
+    })
+}
+
+/// Put the review on the play. The grade comes from it: B needs a clean pass
+/// from a setup that beat buying on any day, A also needs history better than
+/// luck, and everything else is C.
+pub fn attach_review(play: &mut Value, review: &Value, account_source: &str) {
+    let grade = match (
+        review["verdict"].as_str(),
+        review["evidence"]["label"].as_str(),
+    ) {
+        _ if review["beats_any_day"] != true => "C",
+        (Some("GO"), Some("SUPPORTIVE")) => "A",
+        (Some("GO"), _) => "B",
+        _ => "C",
+    };
+    let mut mind = json!({"source": "Trade Intelligence", "account_source": account_source});
+    for key in [
+        "verdict",
+        "beats_any_day",
+        "score",
+        "headline",
+        "evidence",
+        "evidence_text",
+        "checks",
+        "research",
+        "second_opinions",
+        "notes",
+        "earnings",
+        "checked_at_et",
+    ] {
+        mind[key] = review[key].clone();
+    }
+    play["grade"] = json!(grade);
+    play["mind"] = mind;
+}
+
+/// Positive average result after costs. No trades at all is not a pass.
+fn made_money(e: &Evidence) -> bool {
+    e.avg_r.is_some_and(|r| r > 0.0)
 }
 
 // ---------- find ideas ----------
@@ -1788,6 +1908,22 @@ mod tests {
         assert!(parse_idea("buy AAPL at 190")
             .unwrap_err()
             .contains("sell price"));
+    }
+
+    #[test]
+    fn plays_without_a_winning_record_are_rejected() {
+        let r = |v: &str, avg: Value| {
+            Ok(
+                json!({"verdict": v, "headline": "h", "evidence_text": "e", "evidence": {"avg_r": avg}}),
+            )
+        };
+        assert!(rejection(&r("ADJUST", json!(0.1))).is_none());
+        assert!(rejection(&r("GO", json!(-0.1))).is_some());
+        assert!(rejection(&r("ADJUST", Value::Null)).is_some());
+        assert!(rejection(&r("NO_GO", json!(0.5))).is_some());
+        assert!(rejection(&Err("offline".into()))
+            .unwrap()
+            .contains("offline"));
     }
 
     #[test]

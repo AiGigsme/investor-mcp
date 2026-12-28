@@ -74,8 +74,14 @@ fn ensure_private_dir(dir: &std::path::Path) -> Result<(), String> {
     Ok(())
 }
 
+fn ledger_key(session: &str, play: &Value) -> String {
+    format!("{session}|{}|{}", s(play, &["symbol"]), s(play, &["style"]))
+}
+
 /// Append every play of a slate to the strategy ledger, deduplicated by
-/// `(session_date, play_id)` so a refreshed slate does not inflate history.
+/// session, symbol and style, so a refresh does not inflate history. Play ids
+/// are only positions in a slate: keying on them silently dropped any new pick
+/// that a refresh put in an already-used position.
 /// Returns the number of newly added play records.
 pub fn record_slate(cfg: &Config, strategy_id: &str, slate: &Value) -> Result<usize, String> {
     let session_date = s(slate, &["session_date"]);
@@ -95,11 +101,7 @@ pub fn record_slate(cfg: &Config, strategy_id: &str, slate: &Value) -> Result<us
     if let Ok(text) = fs::read_to_string(&path) {
         for line in text.lines() {
             if let Ok(v) = serde_json::from_str::<Value>(line) {
-                existing.insert(format!(
-                    "{}|{}",
-                    s(&v, &["session_date"]),
-                    s(&v, &["play_id"])
-                ));
+                existing.insert(ledger_key(s(&v, &["session_date"]), &v));
             }
         }
     }
@@ -111,7 +113,7 @@ pub fn record_slate(cfg: &Config, strategy_id: &str, slate: &Value) -> Result<us
         if pid.is_empty() {
             continue;
         }
-        let key = format!("{session_date}|{pid}");
+        let key = ledger_key(session_date, p);
         if existing.contains(&key) {
             continue;
         }
@@ -804,7 +806,7 @@ pub fn summarize(
         },
         "overall": overall,
         "strategies": strategies_json,
-        "methodology": "Every generated play is recorded append-only per strategy (deduplicated by session_date + play_id). Shadow evaluation uses public daily OHLCV: entry only on the assigned session day (zone limit or breakout trigger; daily-bar approximation of the timing window); if stop and a target are both touched on the same day, the stop is assumed first (conservative); 50% exits at target 1 with the remainder's stop moved to breakeven; remainder exits at target 2 or at the close of exit_by. No fees, slippage, taxes or dividends; NO_ENTRY and PENDING are excluded from win-rate/R; OPEN positions are marked to market but excluded from closed metrics. This is a simulation of the plans, not your actual fills or advice.",
+        "methodology": "Every generated play is recorded append-only per strategy (deduplicated by session date, symbol and style). Shadow evaluation uses public daily OHLCV: entry only on the assigned session day (zone limit or breakout trigger; daily-bar approximation of the timing window); if stop and a target are both touched on the same day, the stop is assumed first (conservative); 50% exits at target 1 with the remainder's stop moved to breakeven; remainder exits at target 2 or at the close of exit_by. No fees, slippage, taxes or dividends; NO_ENTRY and PENDING are excluded from win-rate/R; OPEN positions are marked to market but excluded from closed metrics. This is a simulation of the plans, not your actual fills or advice.",
         "disclaimer": "Hypothetical shadow performance only — not investment advice and not a promise of future results. Real fills, gaps, slippage and news can differ materially.",
     }))
 }
@@ -1180,6 +1182,17 @@ mod tests {
         assert_eq!(empty["plays_tracked"], 0);
         assert!(empty["win_rate_pct"].is_null());
         assert!(empty["trigger_rate_pct"].is_null());
+    }
+
+    #[test]
+    fn refreshed_picks_in_a_used_slot_are_still_recorded() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cfg = Config::from_env();
+        cfg.home = dir.path().to_path_buf();
+        let slate = |sym: &str| json!({"session_date": "2026-12-28", "plays": [{"id": "2026-12-28-01", "symbol": sym, "style": "BREAKOUT"}]});
+        assert_eq!(record_slate(&cfg, "seven_plays", &slate("AA")).unwrap(), 1);
+        assert_eq!(record_slate(&cfg, "seven_plays", &slate("AA")).unwrap(), 0);
+        assert_eq!(record_slate(&cfg, "seven_plays", &slate("GM")).unwrap(), 1);
     }
 
     #[test]

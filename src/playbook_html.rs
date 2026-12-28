@@ -447,7 +447,7 @@ fn render_mind_block(play: &Value) -> String {
             "<span class=\"mind-score\">score {sc:.0}/100</span>"
         ));
     }
-    h.push_str("<span class=\"mind-score\">rules + own history + AI second opinions</span></div>");
+    h.push_str("<span class=\"mind-score\">rules, this setup's own history, then AI</span></div>");
     if !headline.is_empty() {
         h.push_str(&format!("<p><b>{}</b></p>", esc(headline)));
     }
@@ -498,20 +498,21 @@ fn render_mind_block(play: &Value) -> String {
     if fit.is_object() {
         let shares = fit["suggested_shares"].as_f64();
         let gain = fit["gain_at_target"].as_f64();
-        let per_unit = fit["dollar_gain_per_1usd_move"].as_f64();
         if let (Some(sh), Some(g)) = (shares, gain) {
-            let note = format!(
-                "Account fit (${:.0}): about {:.0} shares fit this plan; a $1 move ≈ ${:.2}, target gain ≈ ${:.2}.",
-                fit["account_size"].as_f64().unwrap_or(0.0),
-                sh,
-                per_unit.unwrap_or(sh),
-                g
-            );
+            let num = |k: &str| fit[k].as_f64().unwrap_or(0.0);
+            let note = if sh < 1.0 {
+                format!(
+                    "A ${:.0} account is too small for one share at this risk.",
+                    num("account_size")
+                )
+            } else {
+                format!(
+                    "On your ${:.0} account: {sh:.0} shares, {:.0}% of it. Target is a {:.1}% move: +${g:.2} ({:+.1}% of the account), against -${:.2} at the stop.",
+                    num("account_size"), num("position_pct_of_account"), num("target_move_pct"),
+                    num("gain_pct_of_account"), num("loss_at_stop"),
+                )
+            };
             h.push_str(&format!("<p class=\"muted\">{}</p>", esc(&note)));
-        }
-        let vnote = s(fit, &["volume_note"]);
-        if !vnote.is_empty() {
-            h.push_str(&format!("<p class=\"muted\">{}</p>", esc(vnote)));
         }
     }
     h.push_str("</div>");
@@ -1248,6 +1249,30 @@ pub fn render_strategy_page(
     }
 
     // Board
+    let mind_note = s(playbook, &["mind", "summary"]);
+    if !mind_note.is_empty() {
+        html.push_str(&format!(
+            "<div class=\"banner\">{} An empty slot means nothing earned it.</div>",
+            esc(mind_note)
+        ));
+        let rejected = playbook["mind"]["rejected"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        if !rejected.is_empty() {
+            html.push_str(
+                "<details class=\"banner\"><summary>Why the others were rejected</summary><ul>",
+            );
+            for r in &rejected {
+                html.push_str(&format!(
+                    "<li><b>{}</b>: {}</li>",
+                    esc(s(r, &["symbol"])),
+                    esc(s(r, &["reason"]))
+                ));
+            }
+            html.push_str("</ul></details>");
+        }
+    }
     html.push_str("<main class=\"board\">");
     for slot in [Slot::Morning, Slot::Midday, Slot::Afternoon] {
         html.push_str("<section class=\"col\">");

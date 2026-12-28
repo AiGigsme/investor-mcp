@@ -4,7 +4,7 @@
 
 `investor-mcp` turns any MCP-capable AI agent (Claude Code, Claude Desktop, Codex, Cursor, OpenCode, …) into a more disciplined investor's assistant, and it also works as a standalone local app:
 
-- **Daily 7 Plays** — every trading day it builds **seven actionable stock/ETF swing-trade plans** (3 morning · 2 midday · 2 afternoon US/Eastern windows), each with an entry rule, stop, two targets, 1%-risk sizing, a day-by-day management plan and a **hard exit within 7 calendar days** — viewable in your browser, terminal, or through MCP. You do not need an MCP client to use it.
+- **Daily 7 Plays** — every trading day it builds **up to seven actionable stock/ETF swing-trade plans** (3 morning · 2 midday · 2 afternoon US/Eastern windows), each with an entry rule, stop, two targets, 1%-risk sizing, a day-by-day management plan and a **hard exit within 7 calendar days** — viewable in your browser, terminal, or through MCP. You do not need an MCP client to use it.
 - **Optional AI research** — add keys for **Muse 1.1 (Meta)**, **xAI (Grok)** and/or **Perplexity** to have the models research the 7 plays (per-play verdicts, risks, catalysts, consensus, new strategy ideas) or ask them for a brand-new strategy. Keys are optional, stored owner-only, and never printed.
 - **Research toolkit** — public market data, technical snapshots, options math, backtests, portfolio risk, prediction-market edge scanning, social sentiment, catalyst headline triage, and a **simulated paper-trading ledger**.
 
@@ -84,20 +84,20 @@ Every play is **conditional**: buy only inside its assigned window if the price 
 ### What each play card tells you
 
 - **Symbol, asset type, style** — stock or ETF (index, sector, metals, bonds; inverse ETFs only for a single hedge slot when the regime is not risk-on). Styles: `BREAKOUT`, `TREND_CONTINUATION`, `PULLBACK`, `OVERSOLD_BOUNCE`, `ETF_TREND`, `ETF_OVERSOLD_BOUNCE`, `HEDGE`, plus fallback `TREND_WATCH` / `RANGE_REVERSION`.
-- **Conviction 0–100 + grade A/B/C** — from the transparent technical composite (trend, momentum, RSI, volume, 52-week range, MACD) with small style adjustments.
+- **Conviction 0–100** — the technical composite, used only for ordering. **Grade A/B/C** — from the review: B passes every key check with a setup that beat buying on any random day, A is also better than luck, C is everything else.
 - **Entry rule** — a buy-limit zone (e.g., pullback into `$118.27–$119.37`) or a buy-stop trigger above the 20-day high, with confirmation and skip/invalidation instructions.
 - **Stop-loss** — defined below the entry zone; distance shown in %.
 - **Target 1 (1.5R) → sell 50%** and **Target 2 (2.5R) → runner**, with upside % and R multiples.
-- **Example 1%-risk size** — shares and position value for a $10,000 account, plus the `paper_buy` command for the simulated ledger.
+- **Position size** — whole shares for your account, inside both 1% risk and 25% of the account, plus the `paper_buy` command for the simulated ledger.
 - **Day-by-day management plan** — Day 0 enter in window · Day 1 hold above stop / sell 50% at T1 and move stop to breakeven · Days 2–3 trail toward T2 · Days 4–5 tighten · **Days 6–7 hard time stop: exit any remainder by 15:30 ET on `exit_by` (exactly 7 calendar days after the session)**.
 - **Live "Do now" action** — IF FLAT and IF IN branches for the current moment, based on live public Robinhood quotes and the ET clock. Statuses: `SCHEDULED`, `UPCOMING`, `WAIT_TRIGGER`, `WAIT_PULLBACK`, `BELOW_ZONE`, `IN_ZONE`, `ENTRY_TRIGGERED`, `TARGET_1_HIT`, `TARGET_2_HIT`, `STOP_HIT`, `WINDOW_CLOSED`.
 - **Context** — StockTwits sentiment label/score/confidence and Google News catalyst tags/tone/headlines (best effort).
 
 ### How the slate is built
 
-1. Universe = liquid core ETFs + the ~190-stock sector-spread swing universe (`SWING_UNIVERSE`, so it is not just famous big tech) + current Robinhood S&P 500 movers + StockTwits trending tickers (up to ~260 symbols, duplicate-free), all fetched from public Robinhood quotes and 1-year daily history. **Volume concept:** for an account size (auto-read from the signed-in agentic Robinhood MCP account, else the $10,000 example; override with `INVESTOR_ACCOUNT_SIZE`), stocks priced above `account × 25% ÷ 5 shares` are skipped when enough affordable plays exist, and affordable names get a ranking bonus so the account can hold **many shares** — 100 shares × a $1–3 move pays far more than 1 share of an $800 stock × the same move. Each play carries `account_fit` with suggested whole shares, gain at target, loss at stop and gain per $1 move.
+1. Universe = liquid core ETFs + the ~190-stock sector-spread swing universe (`SWING_UNIVERSE`, so it is not just famous big tech) + current Robinhood S&P 500 movers + StockTwits trending tickers (up to ~260 symbols, duplicate-free), all fetched from public Robinhood quotes and 1-year daily history. Stocks priced above `account × 25% ÷ 5 shares` are skipped, using the account size read from the signed-in agentic Robinhood MCP account, else a $10,000 example (override with `INVESTOR_ACCOUNT_SIZE`).
 2. Each symbol gets the `stock_analysis` snapshot and is classified into its best qualifying setup; market regime (RISK_ON / CAUTIOUS / RISK_OFF) comes from SPY trends/RSI.
-3. Selection prefers conviction, caps any one style at 3, caps ETFs (3 regular), allows at most one inverse-ETF hedge (and only outside RISK_ON); fallbacks fill to exactly 7 distinct symbols.
+3. Selection prefers conviction, caps any one style at 3, caps ETFs (3 regular), allows at most one inverse-ETF hedge (and only outside RISK_ON); weaker fallback setups come last. Each candidate is then reviewed, and only those that pass fill the seven slots, so some may stay empty.
 4. Slots are assigned 3/2/2 in conviction order (preferred window first, overflow into the next available window) so you always have moves across morning, midday and afternoon.
 5. Each play gets ATR/support-based levels, sizing math, management plan and best-effort sentiment/catalyst enrichment. The slate is saved as owner-only JSON + HTML under `~/.investor-mcp/playbooks/`; the same session reuses the saved slate (live status updates each call) until you run `--refresh` or the next trading session arrives. Weekends/after 16:00 ET build the next weekday's slate (exchange holidays are not modeled).
 
@@ -346,9 +346,9 @@ investor-mcp dashboard --open      # then choose Trade Intelligence
 **It is not a separate checklist you have to remember to open.** Every generated **7 Plays**, **Daily Mover** and **Ride & Sell** candidate is automatically run through the same Trade Intelligence pipeline before it is shown:
 
 - the knowledge map rules are scored (block/warn/required checks; missing required data is never a pass),
-- the exact plan (entry, stop, target, holding time) is replayed on the stock's own daily bars after costs, with ambiguous days counted as losses,
-- when AI keys are saved, Perplexity checks events inside the holding window and Muse + Grok review the numbers blind (ticker hidden) — AI can only lower a verdict, never raise it,
-- **NO_GO** candidates are dropped and replaced by the next best affordable candidate; survivors get a `mind` block (verdict, score, evidence sentence, failed checks, live research, blind second opinions) shown on the play card,
+- the exact plan is replayed on the stock's own daily bars after costs, **only on past days when that strategy's rules would have picked the same setup**, with ambiguous days counted as losses. It exits fully at target 1, a simplification of the 50/50 plan. Ride & Sell tests the run-up pattern, not earnings timing,
+- for candidates that pass those free checks, Perplexity checks events inside the holding window and Muse + Grok review the numbers blind (ticker hidden) — AI can only lower a verdict, never raise it,
+- candidates that lost money, have no matching history, are vetoed or could not be checked are replaced by the next one (up to 40 checked). **Slots stay empty when nothing earns them.** The page lists every rejection and why,
 - sizing and the price-fit filter use the account size automatically read (read-only) from your signed-in agentic Robinhood MCP account, falling back to the $10,000 worked example. Override with `INVESTOR_ACCOUNT_SIZE=<dollars>` or `INVESTOR_MAX_PRICE=<dollars>`; turn the automatic filter off with `INVESTOR_TRADE_MIND=off`, or only its paid AI calls with `INVESTOR_TRADE_MIND_AI=0`.
 
 How an answer is made:
