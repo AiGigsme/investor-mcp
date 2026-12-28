@@ -161,6 +161,7 @@ pub fn render_dashboard_strategy(
     review: &Value,
     research: Option<&Value>,
     perf: Option<&Value>,
+    header_status: Option<&playbook_html::HeaderStatus>,
 ) -> String {
     let (badge, h1_html, lede) = page_strings(meta, slate);
     let links = dashboard_links();
@@ -172,6 +173,7 @@ pub fn render_dashboard_strategy(
         nav_active: meta.id,
         links: Some(&links),
         performance: perf,
+        status: header_status,
     };
     playbook_html::render_strategy_page(slate, review, research, &opts)
 }
@@ -192,6 +194,7 @@ fn render_static_strategy(
         nav_active: meta.id,
         links: None,
         performance: perf,
+        status: None,
     };
     playbook_html::render_strategy_page(slate, review, research, &opts)
 }

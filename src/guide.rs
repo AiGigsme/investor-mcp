@@ -91,6 +91,14 @@ size, management plan, hard exit) and one shadow-performance ledger:
 - Dashboard pages: `/` (7 Plays), `/daily-mover`, `/ride-sell`, `/summary`, with nav
   links and a shadow-performance panel on each strategy page.
 
+## Dashboard status dots
+Strategy-page header buttons show colored dots: green = all live/connected, yellow =
+partial or some issue, red = not connected/unavailable (hover for the reason).
+**Live status** = all plays have live prices; **Robinhood** = `Connect Robinhood` (red)
+→ `Robinhood · Connected` (green; yellow while sign-in is pending, token refreshes,
+tools load, or the endpoint is unreachable); **Models & keys** = `(3/3 ready)` green,
+some ready yellow, none red — after **Test all connections** it shows `(N/3 live)`.
+
 ## Optional AI research: Muse 1.1, xAI, Perplexity (see resource `investor://models`)
 The 7 Plays work without any AI keys. To add model research:
 1. Add a key once (hidden prompt, stored owner-only; never printed): `investor-mcp models set-key perplexity`

@@ -19,6 +19,12 @@ a{color:var(--blue)}
 .brand span{color:var(--green);margin:0 5px}
 .brand em{font-style:normal;color:var(--blue);background:rgba(96,165,250,.1);border:1px solid rgba(96,165,250,.3);padding:3px 8px;border-radius:999px;margin-left:6px}
 .hero-actions{display:flex;gap:8px;flex-wrap:wrap}
+.hero-actions button{display:inline-flex;align-items:center}
+.sdot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;flex:0 0 8px;background:#64748b;box-shadow:0 0 0 2px rgba(100,116,139,.22)}
+.sdot-green{background:#34d399;box-shadow:0 0 0 2px rgba(52,211,153,.22),0 0 8px rgba(52,211,153,.65)}
+.sdot-yellow{background:#fbbf24;box-shadow:0 0 0 2px rgba(251,191,36,.22),0 0 8px rgba(251,191,36,.55)}
+.sdot-red{background:#f87171;box-shadow:0 0 0 2px rgba(248,113,113,.22),0 0 8px rgba(248,113,113,.55)}
+.sdot-grey{background:#64748b}
 button{font:inherit;cursor:pointer;border-radius:999px;border:1px solid var(--line);background:rgba(148,163,184,.08);color:var(--text);font-size:12px;font-weight:700;padding:8px 13px;transition:.15s ease}
 button:hover{background:rgba(148,163,184,.16);border-color:rgba(148,163,184,.35)}
 button.primary{background:linear-gradient(135deg,#34d399,#22d3ee);color:#04221a;border:none}
@@ -844,6 +850,147 @@ fn quote_time_suffix(q: &str) -> String {
     }
 }
 
+/// One header status dot: green = all live/connected, yellow = partial or
+/// some issue, red = not connected/unavailable, grey = not checked yet.
+#[derive(Clone, Debug)]
+pub struct StatusDot {
+    pub tone: &'static str,
+    pub label: String,
+    pub title: String,
+}
+
+impl StatusDot {
+    pub fn new(tone: &'static str, label: impl Into<String>, title: impl Into<String>) -> Self {
+        StatusDot {
+            tone,
+            label: label.into(),
+            title: title.into(),
+        }
+    }
+    fn span(&self, id: &str) -> String {
+        format!(
+            "<span id=\"{}\" class=\"sdot sdot-{}\" title=\"{}\" aria-label=\"{}\"></span>",
+            esc(id),
+            esc(self.tone),
+            esc(&self.title),
+            esc(&self.title)
+        )
+    }
+}
+
+/// Header live/connection indicators shown on strategy pages.
+#[derive(Clone, Debug)]
+pub struct HeaderStatus {
+    pub live: StatusDot,
+    pub robinhood: StatusDot,
+    pub models: StatusDot,
+}
+
+impl HeaderStatus {
+    /// Live-status dot comes from the review we already fetched; Robinhood
+    /// and model dots start grey until the caller fills them in or JS refreshes.
+    pub fn base(playbook: &Value, review: &Value) -> Self {
+        let total = playbook["plays"].as_array().map(|a| a.len()).unwrap_or(0);
+        let rows = review["plays"].as_array().cloned().unwrap_or_default();
+        let priced = rows
+            .iter()
+            .filter(|r| r["current_price"].as_f64().is_some())
+            .count();
+        let unknown = rows.iter().filter(|r| r["status"] == "UNKNOWN").count();
+        let live = if total == 0 {
+            StatusDot::new("yellow", "Live status", "No plays in this slate to check")
+        } else if priced == total && unknown == 0 {
+            StatusDot::new(
+                "green",
+                "Live status",
+                format!("Live status is current for all {total} plays"),
+            )
+        } else if priced > 0 {
+            StatusDot::new(
+                "yellow",
+                "Live status",
+                format!("Live status is partial: {priced} of {total} plays have a live price"),
+            )
+        } else {
+            StatusDot::new(
+                "red",
+                "Live status",
+                "Live status unavailable — no live prices for this slate",
+            )
+        };
+        HeaderStatus {
+            live,
+            robinhood: StatusDot::new("grey", "Robinhood", "Checking Robinhood connection…"),
+            models: StatusDot::new("grey", "(…)", "Checking model keys…"),
+        }
+    }
+
+    pub fn robinhood(
+        mut self,
+        signed_in: bool,
+        tools_count: i64,
+        sign_in_waiting: bool,
+        auth_status: &str,
+    ) -> Self {
+        let low = auth_status.to_ascii_lowercase();
+        let (tone, label, title) = if sign_in_waiting {
+            (
+                "yellow",
+                "Robinhood · Sign-in pending",
+                "Waiting for Robinhood approval in your browser".to_string(),
+            )
+        } else if signed_in && low.contains("expired") {
+            (
+                "yellow",
+                "Robinhood · Refreshing token",
+                format!("Signed in; {auth_status}"),
+            )
+        } else if signed_in && tools_count > 0 {
+            (
+                "green",
+                "Robinhood · Connected",
+                format!("Connected via official Robinhood Trading MCP · {tools_count} tools"),
+            )
+        } else if signed_in {
+            (
+                "yellow",
+                "Robinhood · Connected · tools pending",
+                "Signed in, but no Robinhood tools are cached yet".to_string(),
+            )
+        } else {
+            (
+                "red",
+                "Connect Robinhood",
+                "Not connected — click to sign in with Robinhood".to_string(),
+            )
+        };
+        self.robinhood = StatusDot::new(tone, label, title);
+        self
+    }
+
+    pub fn models(mut self, configured: usize, total: usize) -> Self {
+        let total = total.max(1);
+        let (tone, title) = if configured == 0 {
+            (
+                "red",
+                "No model providers configured yet — click to add keys".to_string(),
+            )
+        } else if configured >= total {
+            (
+                "green",
+                format!("All {total} model providers have keys saved"),
+            )
+        } else {
+            (
+                "yellow",
+                format!("{configured} of {total} model providers configured — some missing"),
+            )
+        };
+        self.models = StatusDot::new(tone, format!("({configured}/{total} ready)"), title);
+        self
+    }
+}
+
 /// Page-level options for rendering a strategy (or the 7 Plays wrapper).
 pub struct PageOptions<'a> {
     pub dashboard: bool,
@@ -853,6 +1000,7 @@ pub struct PageOptions<'a> {
     pub nav_active: &'a str,
     pub links: Option<&'a HashMap<String, String>>,
     pub performance: Option<&'a Value>,
+    pub status: Option<&'a HeaderStatus>,
 }
 
 pub fn dashboard_links() -> HashMap<String, String> {
@@ -1052,11 +1200,24 @@ pub fn render_strategy_page(
         esc(opts.badge)
     ));
     if dashboard {
-        html.push_str(
-            "<button type=\"button\" onclick=\"location.reload()\">↻ Live status</button>",
-        );
-        html.push_str("<button type=\"button\" id=\"robinhood-btn\" onclick=\"openRobinhood()\">🦅 Connect Robinhood</button>");
-        html.push_str("<button type=\"button\" id=\"keys-btn\" onclick=\"openKeys()\">🔑 Models &amp; keys <span id=\"keys-count\"></span></button>");
+        let status = opts
+            .status
+            .cloned()
+            .unwrap_or_else(|| HeaderStatus::base(playbook, review));
+        html.push_str(&format!(
+            "<button type=\"button\" id=\"live-btn\" onclick=\"location.reload()\">{live}↻ Live status</button>",
+            live = status.live.span("live-dot")
+        ));
+        html.push_str(&format!(
+            "<button type=\"button\" id=\"robinhood-btn\" onclick=\"openRobinhood()\">{dot}🦅 <span id=\"rh-label\">{}</span></button>",
+            esc(&status.robinhood.label),
+            dot = status.robinhood.span("rh-dot")
+        ));
+        html.push_str(&format!(
+            "<button type=\"button\" id=\"keys-btn\" onclick=\"openKeys()\">{dot}🔑 Models &amp; keys <span id=\"keys-count\">{}</span></button>",
+            esc(&status.models.label),
+            dot = status.models.span("keys-dot")
+        ));
         if opts.nav_active == "seven_plays" {
             html.push_str("<button type=\"button\" class=\"primary\" id=\"ai-btn\" onclick=\"runResearch()\">✦ AI research</button>");
         }
@@ -1398,7 +1559,8 @@ pub fn render_strategy_page(
     try{
       var r=await fetch('/api/models',{cache:'no-store'}); var d=await r.json(); __models=d;
       renderModels(d);
-      var c=document.getElementById('keys-count'); if(c){ c.textContent='('+(d.configured||[]).length+'/3 ready)'; }
+      var n=(d.configured||[]).length, tot=(d.providers||[]).length||3;
+      window.updateModelsDot(n===0?'red':(n>=tot?'green':'yellow'), n===0?'No model providers configured yet — click to add keys':(n>=tot?('All '+tot+' model providers have keys saved'):(n+' of '+tot+' model providers configured — some missing')), '('+n+'/'+tot+' ready)');
       if((d.configured||[]).length===0){
         var m=document.getElementById('keys-modal');
         if(m && m.hidden){ m.hidden=false; document.body.style.overflow='hidden'; }
@@ -1459,6 +1621,9 @@ pub fn render_strategy_page(
       var r=await fetch('/api/models/test',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
       var j=await r.json(); if(!r.ok||!j.ok){ throw new Error(j.error||('HTTP '+r.status)); }
       window.renderTests(j);
+      var rs=j.results||[], configured=rs.filter(function(r){return !!r.configured;}), ok=rs.filter(function(r){return r.configured&&r.ok;});
+      var liveTone=ok.length===0?'red':(ok.length===rs.length?'green':'yellow');
+      window.updateModelsDot(liveTone,'Live test: '+ok.length+' of '+rs.length+' model providers connected', '('+ok.length+'/'+rs.length+' live)');
       window.setKeysMsg(j.all_configured_ok?'All configured providers connected.':(j.any_configured?'Some tests failed or some providers have no key — see each row.':'No keys configured yet.'),!!j.all_configured_ok);
     }catch(e){ window.setKeysMsg('Test failed: '+e.message,false); }
     finally{ if(btn){ btn.disabled=false; btn.textContent='Test all connections'; } }
@@ -1473,6 +1638,40 @@ pub fn render_strategy_page(
     if(navigator.clipboard && navigator.clipboard.writeText){ navigator.clipboard.writeText(text).then(ok,fallback); } else { fallback(); }
   };
   function rhSetMsg(txt,ok){ var el=document.getElementById('rh-msg'); if(!el) return; el.textContent=txt||''; el.className='kmsg '+(ok?'ok':(txt?'fail':'')); }
+  window.updateRobinhoodDot=function(d){
+    var site=d.app_connection||{}, probe=d.official_trading_mcp||{};
+    var probeOk=!!(probe.probe_ok && probe.reachable);
+    var dot=document.getElementById('rh-dot'); var label=document.getElementById('rh-label'); var btn=document.getElementById('robinhood-btn');
+    var tone='red', text='Connect Robinhood', title='Not connected — click to sign in with Robinhood';
+    var auth=String(site.auth_status||''); var login=site.login||null;
+    if(login && login.status==='waiting' && !site.signed_in){
+      tone='yellow'; text='Robinhood · Sign-in pending'; title='Waiting for Robinhood approval in your browser';
+    } else if(site.signed_in && probeOk && (site.tools_count||0)>0){
+      tone='green'; text='Robinhood · Connected'; title='Connected via official Robinhood Trading MCP · '+(site.tools_count||0)+' tools'+(auth?(' · '+auth):'');
+    } else if(site.signed_in && !probeOk){
+      tone='yellow'; text='Robinhood · Endpoint issue'; title='Signed in, but the Robinhood Trading MCP endpoint is not responding';
+    } else if(site.signed_in && (site.tools_count||0)===0){
+      tone='yellow'; text='Robinhood · Connected · tools loading'; title='Signed in; open the panel to refresh the tool catalog';
+    } else if(site.signed_in && /expired/i.test(auth)){
+      tone='yellow'; text='Robinhood · Refreshing token'; title=auth;
+    } else if(!site.signed_in){
+      tone='red'; text='Connect Robinhood'; title=probeOk?'Not connected — click to sign in with Robinhood':'Not connected and the Robinhood MCP endpoint is unreachable';
+    }
+    if(dot){ dot.className='sdot sdot-'+tone; dot.title=title; dot.setAttribute('aria-label',title); }
+    if(label){ label.textContent=text; }
+    if(btn){ btn.title=title; }
+  };
+  window.loadHeaderRobinhood=async function(){
+    try{
+      var r=await fetch('/api/robinhood',{cache:'no-store'});
+      if(r.ok){ var d=await r.json(); window.updateRobinhoodDot(d); }
+    }catch(e){}
+  };
+  window.updateModelsDot=function(tone,title,text){
+    var dot=document.getElementById('keys-dot');
+    if(dot){ dot.className='sdot sdot-'+tone; dot.title=title; dot.setAttribute('aria-label',title); }
+    if(text){ var c=document.getElementById('keys-count'); if(c) c.textContent=text; }
+  };
   window.rhPoll=function(site){
     if(rhTimer){ clearInterval(rhTimer); rhTimer=null; }
     var login=site&&site.login;
@@ -1486,7 +1685,7 @@ pub fn render_strategy_page(
     if(!quiet) body.innerHTML='<p class="key-hint">Checking Robinhood connection…</p>';
     try{
       var r=await fetch('/api/robinhood',{cache:'no-store'}); var d=await r.json();
-      window.__rh=d; window.renderRobinhood(d); window.rhPoll(d.app_connection||{});
+      window.__rh=d; window.updateRobinhoodDot(d); window.renderRobinhood(d); window.rhPoll(d.app_connection||{});
     }catch(e){
       if(!quiet){ body.innerHTML='<div class="rh-card"><h3>Could not load Robinhood status</h3><p>'+esc(e.message)+'</p></div>'; }
     }finally{ if(btn){ btn.disabled=false; btn.textContent='↻ Refresh status'; } }
@@ -1611,7 +1810,7 @@ pub fn render_strategy_page(
     else { rhSetMsg(probeOk?'Robinhood Trading MCP endpoint responds. Click Sign in with Robinhood to connect your account.':'Could not reach the Robinhood Trading MCP endpoint — check your internet connection.',probeOk); }
   };
   document.addEventListener('keydown',function(ev){ if(ev.key==='Escape'){ try{ closeKeys(); }catch(e){} try{ closeRobinhood(); }catch(e){} } });
-  if(window.__DASHBOARD__){ try{ loadModels(); }catch(e){} }
+  if(window.__DASHBOARD__){ try{ loadModels(); }catch(e){} try{ window.loadHeaderRobinhood(); }catch(e){} }
   document.querySelectorAll('input[data-check]').forEach(function(cb){
     var card=cb.closest('[data-play]'); if(!card) return;
     var key='investor-mcp:'+card.getAttribute('data-play')+':'+cb.getAttribute('data-check');
@@ -1642,6 +1841,7 @@ pub fn render_html(
         nav_active: "seven_plays",
         links: if dashboard { Some(&links) } else { None },
         performance: None,
+        status: None,
     };
     render_strategy_page(playbook, review, research, &opts)
 }
@@ -2211,4 +2411,114 @@ pub fn render_robinhood_page(dashboard: bool) -> String {
 </script></body></html>
 "#);
     html
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn page(n: usize) -> Value {
+        let plays: Vec<Value> = (0..n).map(|i| json!({"id": format!("p{i}")})).collect();
+        json!({"plays": plays})
+    }
+
+    fn review(prices: &[Option<f64>]) -> Value {
+        let rows: Vec<Value> = prices
+            .iter()
+            .map(|p| match p {
+                Some(x) => json!({"current_price": x, "status": "IN_SCHEDULE"}),
+                None => json!({"current_price": null, "status": "UNKNOWN"}),
+            })
+            .collect();
+        json!({"plays": rows})
+    }
+
+    #[test]
+    fn header_status_dots_change_with_live_connection_and_models() {
+        // Live status: all priced = green, some = yellow, none = red.
+        let g = HeaderStatus::base(&page(3), &review(&[Some(1.0), Some(2.0), Some(3.0)]));
+        assert_eq!(g.live.tone, "green");
+        let y = HeaderStatus::base(&page(3), &review(&[Some(1.0), None, None]));
+        assert_eq!(y.live.tone, "yellow");
+        let r = HeaderStatus::base(&page(3), &review(&[None, None, None]));
+        assert_eq!(r.live.tone, "red");
+        assert_eq!(
+            HeaderStatus::base(&page(0), &review(&[])).live.tone,
+            "yellow"
+        );
+
+        // Robinhood: connected = green, partial/issue = yellow, not connected = red.
+        let rh_green = g
+            .clone()
+            .robinhood(true, 88, false, "Signed in · token expires in 60m");
+        assert_eq!(rh_green.robinhood.tone, "green");
+        assert!(rh_green.robinhood.label.contains("Connected"));
+        let rh_tools = g.clone().robinhood(true, 0, false, "Signed in");
+        assert_eq!(rh_tools.robinhood.tone, "yellow");
+        let rh_wait = g.clone().robinhood(false, 0, true, "Not signed in");
+        assert_eq!(rh_wait.robinhood.tone, "yellow");
+        assert!(rh_wait.robinhood.label.contains("Sign-in pending"));
+        let rh_expired =
+            g.clone()
+                .robinhood(true, 8, false, "Signed in · token expired, will refresh");
+        assert_eq!(rh_expired.robinhood.tone, "yellow");
+        let rh_red = g.clone().robinhood(false, 0, false, "Not signed in");
+        assert_eq!(rh_red.robinhood.tone, "red");
+        assert_eq!(rh_red.robinhood.label, "Connect Robinhood");
+
+        // Models: 3/3 = green, partial = yellow, none = red.
+        let m3 = g.clone().models(3, 3);
+        assert_eq!(m3.models.tone, "green");
+        assert_eq!(m3.models.label, "(3/3 ready)");
+        let m2 = g.clone().models(2, 3);
+        assert_eq!(m2.models.tone, "yellow");
+        assert_eq!(m2.models.label, "(2/3 ready)");
+        let m0 = g.models(0, 3);
+        assert_eq!(m0.models.tone, "red");
+        assert_eq!(m0.models.label, "(0/3 ready)");
+    }
+
+    #[test]
+    fn render_strategy_page_embeds_status_dots_and_update_hooks() {
+        let pb = page(1);
+        let rv = json!({"plays": [{"current_price": 10.0, "status": "IN_SCHEDULE"}]});
+        let links = dashboard_links();
+        let status = HeaderStatus::base(&pb, &rv)
+            .robinhood(true, 88, false, "Signed in · token expires in 60m")
+            .models(3, 3);
+        let opts = PageOptions {
+            dashboard: true,
+            badge: "7 PLAYS",
+            h1_html: "Test",
+            lede: "Test lede",
+            nav_active: "seven_plays",
+            links: Some(&links),
+            performance: None,
+            status: Some(&status),
+        };
+        let html = render_strategy_page(&pb, &rv, None, &opts);
+        assert!(html.contains("id=\"live-dot\" class=\"sdot sdot-green\""));
+        assert!(html.contains("id=\"rh-dot\" class=\"sdot sdot-green\""));
+        assert!(html.contains("Robinhood · Connected"));
+        assert!(html.contains("id=\"keys-dot\" class=\"sdot sdot-green\""));
+        assert!(html.contains("(3/3 ready)"));
+        assert!(html.contains("updateRobinhoodDot"));
+        assert!(html.contains("loadHeaderRobinhood"));
+        assert!(html.contains("updateModelsDot"));
+        // Static mode never shows dashboard controls/dots.
+        let static_opts = PageOptions {
+            dashboard: false,
+            badge: "7 PLAYS",
+            h1_html: "Test",
+            lede: "Test lede",
+            nav_active: "seven_plays",
+            links: None,
+            performance: None,
+            status: None,
+        };
+        let plain = render_strategy_page(&pb, &rv, None, &static_opts);
+        assert!(!plain.contains("id=\"rh-dot\""));
+        assert!(!plain.contains("id=\"keys-dot\""));
+    }
 }

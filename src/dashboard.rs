@@ -281,12 +281,24 @@ fn strategy_page_html(
     let b = strategies::load_or_generate(cfg, http, id, false, now)?;
     let meta = strategies::meta(&b.strategy_id)
         .ok_or_else(|| format!("unknown strategy {}", b.strategy_id))?;
+    let mut header = crate::playbook_html::HeaderStatus::base(&b.slate, &b.review);
+    let rv = crate::sites::robinhood_view(cfg);
+    let signed = rv["signed_in"].as_bool().unwrap_or(false);
+    let tools = rv["tools_count"].as_i64().unwrap_or(0);
+    let waiting = rv["login"]["status"].as_str() == Some("waiting");
+    let auth = rv["auth_status"].as_str().unwrap_or("");
+    header = header.robinhood(signed, tools, waiting, auth);
+    let ms = models::status(cfg);
+    let configured = ms["configured"].as_array().map(|a| a.len()).unwrap_or(0);
+    let total = ms["providers"].as_array().map(|a| a.len()).unwrap_or(3);
+    header = header.models(configured, total);
     Ok(strategies::render_dashboard_strategy(
         meta,
         &b.slate,
         &b.review,
         b.research.as_ref(),
         Some(&b.performance),
+        Some(&header),
     ))
 }
 

@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.8.1 — 2026-12-28
+
+**Status dots in the dashboard header** — green = all live/connected, yellow = partial or
+some issue, red = not connected/unavailable, with tooltips explaining each state.
+
+- **Live status** button dot: green when every play in the slate has a live price and no
+  UNKNOWN status; yellow when only some plays have live prices (or the slate is empty);
+  red when no live prices are available.
+- **Robinhood** button now shows connection state like the model counter: green dot +
+  `Robinhood · Connected` when signed in with tools cached and the endpoint reachable;
+  yellow for sign-in pending, token refresh, endpoint issue or tools still loading; red
+  + `Connect Robinhood` when not connected. Live JS (`/api/robinhood`) updates the dot,
+  label and tooltip after load and after sign-in/sign-out.
+- **Models & keys** button dot: green `(3/3 ready)` when all providers have keys, yellow
+  `(2/3 ready)` when some are configured, red `(0/3 ready)` when none; after **Test all
+  connections** it switches to live results `(N/3 live)` — green only when every provider
+  answered OK, yellow when some failed/missing, red when none connected.
+- Server-rendered initial state (from local token/key state + live review) so dots are
+  correct before JS finishes; `HeaderStatus` unit tests cover all tones. Tests: 114 unit +
+  32 integration (146 total); new `header_status_dots_reflect_live_robinhood_and_models`
+  drives unsigned → red, 2 keys → yellow, 3 keys → green, Robinhood sign-in → green,
+  sign-out → red.
+
 ## 0.8.0 — 2026-12-28
 
 **Trade Intelligence** (`/intelligence`): a sourced trading knowledge map that checks your
