@@ -2331,7 +2331,7 @@ pub fn render_robinhood_page(dashboard: bool) -> String {
   };
   window.rhManagerTick=async function(){
     var b=document.getElementById('rh-tick-btn'); if(b){ b.disabled=true; b.textContent='Checking…'; }
-    try{ var j=await postJson('/api/trading/manager/tick',{}); var s=j.summary||{}; window.rhTradeMsg('Manager check: '+j.note+ (s.note?' '+s.note:''),true); await loadAll(true); }
+    try{ var j=await postJson('/api/trading/manager/tick',{}); var s=j.summary||{}; var note=s.note||j.note||'done'; var extra=(s.created!=null)?(' · candidates '+s.candidates+' · new '+s.created+' · submitted '+s.submitted+(s.pending?(' · pending '+s.pending):'')):''; window.rhTradeMsg('Manager check: '+note+extra,true); await loadAll(true); }
     catch(e){ window.rhTradeMsg('Manager check failed: '+e.message,false); await loadAll(true); }
   };
   window.rhProposal=async function(id,approve){

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.2 — 2026-12-28
+
+- **Fixed "Manager check: undefined …" message** after clicking **Run manager check
+  now**: the tick response carried its note only under `summary.note`, but the page
+  read a top-level `note`. `/api/trading/manager/tick` now also returns a top-level
+  `note`, and the page shows the summary plus counts (`candidates`, `new`, `submitted`,
+  `pending`) without `undefined`.
+
 ## 0.9.1 — 2026-12-28
 
 - **Fixed `/robinhood` stuck on "Loading…"**: a JavaScript syntax error in the new

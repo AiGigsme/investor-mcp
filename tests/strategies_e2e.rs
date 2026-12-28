@@ -1714,6 +1714,8 @@ fn trading_ai_manager_switches_approval_and_browser_safety() {
     assert_eq!(status, 200, "{body}");
     let tick2: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(tick2["summary"]["created"], 0);
+    assert_eq!(tick2["note"], "No new GO plays to act on.");
+    assert_eq!(tick2["summary"]["note"], tick2["note"]);
 
     // Approve proposal with wrong confirmation -> 400; with APPROVE -> submitted.
     let (status, _, body) = http_post_json(

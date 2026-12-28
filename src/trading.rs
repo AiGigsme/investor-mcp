@@ -861,6 +861,7 @@ pub fn manager_tick(cfg: &Config, http: &HttpClient, now: f64) -> Result<Value, 
         "ok": true,
         "active": true,
         "require_approval": require,
+        "note": summary["note"],
         "summary": summary,
         "pending_proposals_count": pending_total
     }))
