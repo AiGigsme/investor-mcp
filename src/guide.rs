@@ -9,8 +9,7 @@ public market data (Robinhood, Polymarket, Kalshi, StockTwits, Google News) with
 deterministic analytics and a local paper-trading ledger.
 
 ## What it is NOT
-- Not a broker and never places real orders. The `paper_*` tools only edit a local
-  simulated ledger under `~/.investor-mcp/paper.json` (override `INVESTOR_MCP_HOME`).
+- Not a broker. The research/paper MCP tools never place orders; the local dashboard has an approval-gated AI Stock Manager for equity orders through Robinhood's official Trading MCP (default OFF; see the Robinhood notes). The `paper_*` tools only edit a local simulated ledger under `~/.investor-mcp/paper.json` (override `INVESTOR_MCP_HOME`).
 - Not a signal service. "Edge scores" are heuristic momentum/liquidity screens in
   0-100, not probabilities and not proof that a market is mispriced.
 - Not financial advice. Markets can lose money; verify data, rules and risks yourself.
@@ -224,7 +223,7 @@ entered, so read the branch that applies to you.
 - Check earnings dates and news yourself before holding; results are sensitive to
   real-world slippage, taxes, fees and dividends not modeled in the plan.
 - Inverse/leveraged-style ETFs are only for short-horizon hedging and decay in choppy
-  markets; the plan never places orders, real or otherwise.
+  markets; the strategy slates never place orders themselves.
 "#;
 
 pub const MODELS: &str = r#"# AI research models (optional): Muse 1.1, xAI, Perplexity, OpenCode Go
@@ -430,6 +429,7 @@ trades.
   Your MCP client opens Robinhood's browser sign-in; investor-mcp never handles tokens.
 - Agents can read across accounts but can only transact in a separately funded
   Agentic/MCP account. Keep trade approvals enabled so a human confirms each order.
+- The local dashboard `/robinhood` screen also has an approval-gated **AI Stock Manager** with two switches: **AI Stock Manager ON/OFF** (default OFF) and **Require my approval ON/OFF** (default ON). With Require my approval ON, manager proposals wait for your Approve and Robinhood human trade approval must be ON so orders wait in the Robinhood app. Turning Require my approval OFF is a separate, explicit opt-in that lets the manager submit orders without asking you in the app (if Robinhood human approval is also OFF, orders can execute immediately). Only equity order review/place/cancel are reachable; all other write tools remain refused. Trading activity is logged locally owner-only (`trading_log.jsonl`).
 - Connect it in the same MCP client that runs investor-mcp:
   - Claude Code: `claude mcp add robinhood-trading --transport http https://agent.robinhood.com/mcp/trading`
   - Claude Desktop: Settings -> Connectors -> Add custom connector -> URL above.
@@ -444,10 +444,13 @@ Sell pages) and press **Sign in with Robinhood**. investor-mcp performs the OAut
 loopback callback on 127.0.0.1, exchanges the code, stores tokens owner-only (0600) in
 `~/.investor-mcp/site_tokens.json`, refreshes them automatically, and lists the
 official MCP tools. The panel then lets you run **read-only** Robinhood tools (e.g.
-accounts, positions) right in the app. Trading / account-changing tools are listed
-but refused before any request is sent — real orders go only through Robinhood's
-official MCP with your explicit approval. Tokens are never printed, logged or
-returned by any API/page, and investor-mcp never sees your Robinhood password.
+accounts, positions) right in the app. On the `/robinhood` screen, the **AI Stock
+Manager** panel has two switches (manager OFF by default, Require my approval ON by
+default): equity review/place/cancel is reachable only through that ticket (manager ON
++ your explicit approval + Robinhood human approval while Require my approval is ON);
+all other write tools are refused before any request is sent. Tokens are never
+printed, logged or returned by any API/page, and investor-mcp never sees your
+Robinhood password.
 Endpoints: `GET /api/robinhood` (status + probe + tool catalog),
 `POST /api/robinhood/connect`, `POST /api/robinhood/logout`,
 `POST /api/robinhood/refresh-tools`, `POST /api/robinhood/call` (read-only only).
@@ -457,8 +460,9 @@ collapsed section for using the same server in an external MCP client.
 The **Robinhood** dashboard tab (`/robinhood`) is the full investing screen:
 connected accounts/balances (masked account numbers), equity positions with live MCP
 quotes and unrealized P&L, trade-approval state and pending approvals, plus a coverage
-map of **what the Robinhood MCP manages** (read-only tools runnable here; write/order
-tools listed but refused) and **what is NOT managed by the MCP** (local strategies,
+map of **what the Robinhood MCP manages** (read-only tools runnable here; equity
+review/place/cancel approval-gated; other write tools listed but refused) and **what is
+NOT managed by the MCP** (local strategies,
 shadow ledger, paper book, AI research, order placement/cancellation, approval-setting
 changes, money movement/tax documents, public data feeds). It is backed by
 `GET /api/robinhood/overview`, which uses only read-only tools and never returns tokens.
@@ -549,7 +553,7 @@ size when available (else $10,000); set `INVESTOR_ACCOUNT_SIZE` to override.
   HTML is written to `$INVESTOR_MCP_HOME/strategies/summary.html`; strategy pages save
   under `strategies/<id>/YYYY-MM-DD.json/.html` and `latest.html`.
 - This is a hypothetical simulation of the plan rules, not the user's fills and not
-  investment advice. No real orders are ever placed.
+  investment advice. The strategy slates never place orders; equity orders go only through the approval-gated AI Stock Manager panel.
 
 ## Trade Intelligence
 - `trade_check` judges a specific long trade; `trade_ideas` finds live setups for a dollar
@@ -631,7 +635,7 @@ mod tests {
             assert!(resource_text(uri).is_some());
         }
         assert!(resource_text("investor://nope").is_none());
-        assert!(GUIDE.contains("never places real orders"));
+        assert!(GUIDE.contains("approval-gated AI Stock Manager"));
         assert!(SEVEN_PLAYS.contains("7 calendar days"));
         assert!(SEVEN_PLAYS.contains("09:30–11:00"));
         assert!(SEVEN_PLAYS.contains("Hard 7-day horizon"));

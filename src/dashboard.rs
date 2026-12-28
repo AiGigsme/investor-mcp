@@ -388,7 +388,7 @@ pub fn api_robinhood(cfg: &Config, http: &HttpClient) -> serde_json::Value {
             "Public market data is already working — every strategy, quote, daily bar and earnings date in this app needs no Robinhood login.",
             "Sign in right here in the app: click Sign in with Robinhood. Your browser opens Robinhood's OAuth page and approves access; the app receives the callback on 127.0.0.1 and stores the tokens owner-only (0600) on this computer, auto-refreshing them when needed. No Claude Code or separate MCP client is required.",
             "Once signed in, this panel lists the Robinhood MCP tools and lets you run the read-only ones (accounts, positions, orders, quotes) directly from the app.",
-            "Trading / write tools are never runnable from investor-mcp: real orders go only through Robinhood's official MCP with your explicit approval in the Robinhood flow. Keep trade approvals enabled; only your separately funded Agentic / MCP account can be traded by an agent.",
+            "Equity buys/sells can be submitted from the approval-gated trading panel on the Robinhood screen: the AI Stock Manager switch must be ON and you must explicitly approve; with Require my approval ON, Robinhood human trade approval must also be ON so orders wait for your approval in the Robinhood app. Turning Require my approval OFF is a separate opt-in to autonomous operation. Options/crypto orders, watchlist/alert/scan edits and all other write tools remain refused.",
             "Optional: to let an external AI agent (Claude Code, Claude Desktop, Codex, …) use the same server, add robinhood-trading as an HTTP MCP server in that client and complete OAuth there too."
         ],
         "safety": [
@@ -403,6 +403,20 @@ pub fn api_robinhood(cfg: &Config, http: &HttpClient) -> serde_json::Value {
 
 fn api_rh_connect(cfg: &Config, http: &HttpClient) -> (u16, serde_json::Value) {
     let res = (|| -> Result<serde_json::Value, String> {
+        // Reuse an in-flight sign-in instead of spawning another browser tab
+        // every time Connect is clicked.
+        if let Some(login) = crate::sites::login_state(crate::sites::ROBINHOOD_SITE) {
+            if login.status == "waiting" && !login.auth_url.is_empty() {
+                return Ok(json!({
+                    "ok": true,
+                    "auth_url": login.auth_url,
+                    "browser_opened": false,
+                    "already_waiting": true,
+                    "site": crate::sites::robinhood_view(cfg),
+                    "note": "A Robinhood sign-in is already waiting for browser approval."
+                }));
+            }
+        }
         crate::sites::ensure_robinhood(cfg)?;
         let (auth_url, _handle) =
             crate::sites::begin_login(cfg, http, crate::sites::ROBINHOOD_SITE)?;
@@ -502,6 +516,143 @@ fn api_tool(
     }
 }
 
+fn parse_json_body(body: &str) -> Result<serde_json::Value, String> {
+    if body.trim().is_empty() {
+        return Ok(json!({}));
+    }
+    serde_json::from_str::<serde_json::Value>(body)
+        .map_err(|_| "request body must be JSON".to_string())
+}
+
+fn api_trading_toggle(cfg: &Config, body: &str) -> (u16, serde_json::Value) {
+    let parsed = match parse_json_body(body) {
+        Ok(v) => v,
+        Err(e) => return (400, json!({"ok": false, "error": e})),
+    };
+    let Some(active) = parsed.get("active").and_then(|v| v.as_bool()) else {
+        return (
+            400,
+            json!({"ok": false, "error": "missing boolean `active`"}),
+        );
+    };
+    if active
+        && !crate::trading::require_approval(cfg)
+        && parsed.get("confirm").and_then(|v| v.as_str()) != Some("ALLOW_UNATTENDED")
+    {
+        return (
+            400,
+            json!({"ok": false, "error": "Require my approval is OFF. Send confirm=ALLOW_UNATTENDED to turn the AI Stock Manager ON without approval."}),
+        );
+    }
+    match crate::trading::set_active(cfg, active) {
+        Ok(v) => (
+            200,
+            json!({"ok": true, "active": active, "state": v, "status": crate::trading::status(cfg, &HttpClient::new(cfg.http_timeout_secs))}),
+        ),
+        Err(e) => (400, json!({"ok": false, "error": e})),
+    }
+}
+
+fn api_trading_approval(cfg: &Config, body: &str) -> (u16, serde_json::Value) {
+    let parsed = match parse_json_body(body) {
+        Ok(v) => v,
+        Err(e) => return (400, json!({"ok": false, "error": e})),
+    };
+    let Some(require) = parsed.get("require_approval").and_then(|v| v.as_bool()) else {
+        return (
+            400,
+            json!({"ok": false, "error": "missing boolean `require_approval`"}),
+        );
+    };
+    if !require && parsed.get("confirm").and_then(|v| v.as_str()) != Some("ALLOW_UNATTENDED") {
+        return (
+            400,
+            json!({"ok": false, "error": "Turning approval OFF requires confirm=ALLOW_UNATTENDED."}),
+        );
+    }
+    if !require && crate::trading::is_active(cfg) {
+        // Turning approval off while the manager is armed could submit on the
+        // next tick; require the manager to be switched off first so every
+        // autonomous step is deliberate.
+        return (
+            400,
+            json!({"ok": false, "error": "Turn the AI Stock Manager OFF before turning Require my approval OFF, then switch the manager ON again with the same confirmation."}),
+        );
+    }
+    match crate::trading::set_require_approval(cfg, require) {
+        Ok(v) => (
+            200,
+            json!({"ok": true, "require_approval": require, "state": v, "status": crate::trading::status(cfg, &HttpClient::new(cfg.http_timeout_secs))}),
+        ),
+        Err(e) => (400, json!({"ok": false, "error": e})),
+    }
+}
+
+fn api_trading_preview(cfg: &Config, http: &HttpClient, body: &str) -> (u16, serde_json::Value) {
+    let parsed = match parse_json_body(body) {
+        Ok(v) => v,
+        Err(e) => return (400, json!({"ok": false, "error": e})),
+    };
+    match crate::trading::preview(cfg, http, &parsed) {
+        Ok(v) => (200, v),
+        Err(e) => (400, json!({"ok": false, "error": e})),
+    }
+}
+
+fn api_trading_place(cfg: &Config, http: &HttpClient, body: &str) -> (u16, serde_json::Value) {
+    let parsed = match parse_json_body(body) {
+        Ok(v) => v,
+        Err(e) => return (400, json!({"ok": false, "error": e})),
+    };
+    let confirm = parsed.get("confirm").and_then(|v| v.as_str()).unwrap_or("");
+    match crate::trading::place(cfg, http, &parsed, confirm) {
+        Ok(v) => (200, v),
+        Err(e) => (400, json!({"ok": false, "error": e})),
+    }
+}
+
+fn api_trading_cancel(cfg: &Config, http: &HttpClient, body: &str) -> (u16, serde_json::Value) {
+    let parsed = match parse_json_body(body) {
+        Ok(v) => v,
+        Err(e) => return (400, json!({"ok": false, "error": e})),
+    };
+    let confirm = parsed.get("confirm").and_then(|v| v.as_str()).unwrap_or("");
+    match crate::trading::cancel(cfg, http, &parsed, confirm) {
+        Ok(v) => (200, v),
+        Err(e) => (400, json!({"ok": false, "error": e})),
+    }
+}
+
+fn api_trading_proposal(
+    cfg: &Config,
+    http: &HttpClient,
+    body: &str,
+    approve: bool,
+) -> (u16, serde_json::Value) {
+    let parsed = match parse_json_body(body) {
+        Ok(v) => v,
+        Err(e) => return (400, json!({"ok": false, "error": e})),
+    };
+    let id = parsed
+        .get("id")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
+    if id.is_empty() {
+        return (400, json!({"ok": false, "error": "missing proposal `id`"}));
+    }
+    let confirm = parsed.get("confirm").and_then(|v| v.as_str()).unwrap_or("");
+    let res = if approve {
+        crate::trading::approve_proposal(cfg, http, id, confirm)
+    } else {
+        crate::trading::decline_proposal(cfg, id, confirm)
+    };
+    match res {
+        Ok(v) => (200, v),
+        Err(e) => (400, json!({"ok": false, "error": e})),
+    }
+}
+
 /// Serve the local dashboard until the process is killed (Ctrl-C).
 pub fn serve_dashboard(
     cfg: &Config,
@@ -553,6 +704,18 @@ pub fn serve_dashboard(
     }
 
     let ctx = crate::tools::Ctx::new(cfg.clone());
+    // AI Stock Manager background loop: only acts while the dashboard is open
+    // and the manager switch is ON. Default OFF; ticks every 20 seconds.
+    {
+        let mgr_cfg = cfg.clone();
+        std::thread::spawn(move || loop {
+            std::thread::sleep(Duration::from_secs(20));
+            if crate::trading::is_active(&mgr_cfg) {
+                let h = HttpClient::new(mgr_cfg.http_timeout_secs);
+                let _ = crate::trading::manager_tick(&mgr_cfg, &h, now_unix());
+            }
+        });
+    }
     for incoming in listener.incoming() {
         let Ok(mut stream) = incoming else {
             continue;
@@ -885,6 +1048,54 @@ pub fn serve_dashboard(
                 }
                 ("POST", "/api/robinhood/call") => {
                     let (status, v) = api_rh_call(cfg, http, &body);
+                    let reason = if status == 200 { "OK" } else { "Bad Request" };
+                    respond(&mut stream, status, reason, "application/json", &v.to_string())
+                }
+                ("GET", "/api/trading/status") => {
+                    let v = crate::trading::status(cfg, http);
+                    respond(&mut stream, 200, "OK", "application/json", &v.to_string())
+                }
+                ("POST", "/api/trading/toggle") => {
+                    let (status, v) = api_trading_toggle(cfg, &body);
+                    let reason = if status == 200 { "OK" } else { "Bad Request" };
+                    respond(&mut stream, status, reason, "application/json", &v.to_string())
+                }
+                ("POST", "/api/trading/approval") => {
+                    let (status, v) = api_trading_approval(cfg, &body);
+                    let reason = if status == 200 { "OK" } else { "Bad Request" };
+                    respond(&mut stream, status, reason, "application/json", &v.to_string())
+                }
+                ("POST", "/api/trading/preview") => {
+                    let (status, v) = api_trading_preview(cfg, http, &body);
+                    let reason = if status == 200 { "OK" } else { "Bad Request" };
+                    respond(&mut stream, status, reason, "application/json", &v.to_string())
+                }
+                ("POST", "/api/trading/place") => {
+                    let (status, v) = api_trading_place(cfg, http, &body);
+                    let reason = if status == 200 { "OK" } else { "Bad Request" };
+                    respond(&mut stream, status, reason, "application/json", &v.to_string())
+                }
+                ("POST", "/api/trading/cancel") => {
+                    let (status, v) = api_trading_cancel(cfg, http, &body);
+                    let reason = if status == 200 { "OK" } else { "Bad Request" };
+                    respond(&mut stream, status, reason, "application/json", &v.to_string())
+                }
+                ("POST", "/api/trading/manager/tick") => {
+                    let v = match crate::trading::manager_tick(cfg, http, now_unix()) {
+                        Ok(v) => v,
+                        Err(e) => json!({"ok": false, "error": e}),
+                    };
+                    let status = if v["ok"] == true { 200 } else { 400 };
+                    let reason = if status == 200 { "OK" } else { "Bad Request" };
+                    respond(&mut stream, status, reason, "application/json", &v.to_string())
+                }
+                ("POST", "/api/trading/proposals/approve") => {
+                    let (status, v) = api_trading_proposal(cfg, http, &body, true);
+                    let reason = if status == 200 { "OK" } else { "Bad Request" };
+                    respond(&mut stream, status, reason, "application/json", &v.to_string())
+                }
+                ("POST", "/api/trading/proposals/decline") => {
+                    let (status, v) = api_trading_proposal(cfg, http, &body, false);
                     let reason = if status == 200 { "OK" } else { "Bad Request" };
                     respond(&mut stream, status, reason, "application/json", &v.to_string())
                 }

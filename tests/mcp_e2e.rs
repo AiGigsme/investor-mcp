@@ -209,8 +209,8 @@ fn mcp_stdio_full_tool_matrix_with_fake_sources() {
     assert_eq!(resources.len(), 6);
     let guide = by_id[&6]["result"]["contents"][0]["text"].as_str().unwrap();
     assert!(
-        guide.contains("never places\n- Not a broker")
-            || guide.contains("never places real orders")
+        guide.contains("approval-gated AI Stock Manager")
+            && guide.contains("research/paper MCP tools never place orders")
     );
     assert_eq!(by_id[&7]["result"]["resourceTemplates"], json!([]));
 

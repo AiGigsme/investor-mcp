@@ -1,5 +1,47 @@
 # Changelog
 
+## 0.9.0 — 2026-12-28
+
+**Approval-gated AI Stock Manager + equity order ticket** on `/robinhood`, with two
+switches (default safe: manager OFF, approval required ON).
+
+- **AI Stock Manager ON/OFF**: persisted owner-only in `~/.investor-mcp/trading_state.json`
+  (default OFF). While the dashboard is open, a background loop checks saved slates every
+  20s for plays with Trade Intelligence verdict **GO** (LONG) and builds regular-hours
+  limit-buy tickets sized from each play's `account_fit` whole-share count, deduplicated
+  per `session|strategy|play` (`management.manager_tick`).
+- **Require my approval ON/OFF**: default ON. When ON, manager proposals appear in the
+  panel for **Approve & submit** / **Decline**, and `place` refuses unless Robinhood's own
+  `human_must_approve_trades` setting is ON for the agentic/MCP account (the order waits
+  for approval in the Robinhood app). Turning it OFF is a separate explicit opt-in
+  (manager must be OFF first; typed `ALLOW_UNATTENDED` confirmation); when OFF the
+  manager may submit new GO orders without asking in the app, and if Robinhood approval is
+  also OFF they can execute immediately. The UI shows when autonomous mode is active.
+- **Manual equity order ticket**: symbol, Buy/Sell, Market/Limit, quantity, limit price,
+  `gfd`/`gtc`. **Preview order** calls `review_equity_order` (simulation, open price/alerts);
+  **Place order — I approve** requires manager ON + confirm `APPROVE` + (when approval
+  required) Robinhood human approval ON; **Cancel open equity order** uses
+  `cancel_equity_order` with manager ON + confirm. Only these three equity order tools are
+  reachable; options/crypto/watchlist/alert/scan writes remain refused.
+- **Audit + safety**: every placement/cancellation/switch/proposal is appended owner-only
+  to `~/.investor-mcp/trading_log.jsonl` (0600); state/proposals owner-only (0600);
+  account numbers masked in responses; no OAuth tokens logged. Endpoints: `GET
+  /api/trading/status`, `POST /api/trading/toggle`, `/approval`, `/preview`, `/place`,
+  `/cancel`, `/manager/tick`, `/proposals/approve`, `/proposals/decline`.
+- **Fixed stray fake Robinhood OAuth tabs**: our integration tests started the fake
+  OAuth endpoint without suppressing the browser, so tests could launch the desktop
+  browser at the fake OAuth URL (blank/dead page after the test server stopped). All
+  tests now set `INVESTOR_NO_BROWSER=1`, and the dashboard reuses an in-flight sign-in
+  instead of spawning a new tab when Connect is clicked again.
+- Tests: 121 unit + 35 integration (156 total); new `trading_ai_manager_switches_approval_and_browser_safety`
+  covers sign-in dedupe, switch defaults, preview/place/cancel guards, proposal queue,
+  approve/decline, autonomous opt-in with typed confirmation, auto-submit, owner-only
+  state/log, and no token/account leaks.
+- Live note: Robinhood human trade approval is still **OFF** on the MCP account (read-only
+  check). Turn it ON in the Robinhood app before using **Require my approval ON**; the
+  app refuses placement while it is OFF. Both switches remained OFF/ON (safe defaults)
+  after install; no real orders were placed.
+
 ## 0.8.3 — 2026-12-28
 
 **Slates now show only plays that earned their place, so expect fewer than seven.**

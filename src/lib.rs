@@ -36,4 +36,5 @@ pub mod sentiment;
 pub mod sites;
 pub mod strategies;
 pub mod tools;
+pub mod trading;
 pub mod util;

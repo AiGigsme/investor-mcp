@@ -606,7 +606,7 @@ pub fn trading_status(http: &HttpClient, mcp_url: &str) -> Result<Value, String>
     );
     out.insert(
         "safety".into(),
-        json!("Official Robinhood Trading MCP uses OAuth, and agents can only trade in the separately funded Agentic/MCP account. Keep human trade approvals enabled. investor-mcp itself only probes this endpoint read-only; it never places real orders or stores Robinhood credentials."),
+        json!("Official Robinhood Trading MCP uses OAuth, and agents can only trade in the separately funded Agentic/MCP account. Keep human trade approvals enabled. This status probe is read-only; the dashboard trading panel can submit approval-gated equity orders through this endpoint when the AI Stock Manager switch is ON (see the Robinhood screen)."),
     );
     out.insert(
         "note".into(),

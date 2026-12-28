@@ -114,6 +114,9 @@ impl FakeServer {
             ("INVESTOR_MUSE_BASE".into(), format!("{}/v1", self.base)),
             ("INVESTOR_CACHE_TTL".into(), "0".into()),
             ("INVESTOR_HTTP_TIMEOUT".into(), "10".into()),
+            // Tests must never launch the user's real browser (the fake OAuth
+            // endpoint used to open stray tabs on the desktop).
+            ("INVESTOR_NO_BROWSER".into(), "1".into()),
         ]
     }
 }
@@ -570,7 +573,46 @@ pub fn market_router(
                                 .collect();
                             (serde_json::json!({"data": {"results": results}}).to_string(), false)
                         }
-                        "place_equity_order" => ("order placement requires explicit approval".to_string(), true),
+                        "review_equity_order" => {
+                            let order = serde_json::json!({
+                                "data": {
+                                    "symbol": args.get("symbol").cloned().unwrap_or(serde_json::json!("")),
+                                    "side": args.get("side").cloned().unwrap_or(serde_json::json!("")),
+                                    "type": args.get("type").cloned().unwrap_or(serde_json::json!("")),
+                                    "quantity": args.get("quantity").cloned().unwrap_or(serde_json::json!("")),
+                                    "limit_price": args.get("limit_price").cloned().unwrap_or(serde_json::Value::Null),
+                                    "quote": {"last_trade_price": "125.00"},
+                                    "alerts": [],
+                                    "preview": true
+                                }
+                            });
+                            (order.to_string(), false)
+                        }
+                        "place_equity_order" => {
+                            let order = serde_json::json!({
+                                "data": {
+                                    "id": "order-test-1",
+                                    "state": "pending_approval",
+                                    "symbol": args.get("symbol").cloned().unwrap_or(serde_json::json!("")),
+                                    "side": args.get("side").cloned().unwrap_or(serde_json::json!("")),
+                                    "type": args.get("type").cloned().unwrap_or(serde_json::json!("")),
+                                    "quantity": args.get("quantity").cloned().unwrap_or(serde_json::json!("")),
+                                    "limit_price": args.get("limit_price").cloned().unwrap_or(serde_json::Value::Null),
+                                    "time_in_force": args.get("time_in_force").cloned().unwrap_or(serde_json::json!("gfd")),
+                                    "ref_id": args.get("ref_id").cloned().unwrap_or(serde_json::Value::Null)
+                                }
+                            });
+                            (order.to_string(), false)
+                        }
+                        "cancel_equity_order" => {
+                            let order = serde_json::json!({
+                                "data": {
+                                    "id": args.get("order_id").cloned().unwrap_or(serde_json::json!("")),
+                                    "state": "cancelled"
+                                }
+                            });
+                            (order.to_string(), false)
+                        }
                         _ => (format!("unknown tool {name}"), false),
                     };
                     return FakeReply::json(

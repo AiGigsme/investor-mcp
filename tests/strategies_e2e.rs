@@ -1302,7 +1302,7 @@ fn robinhood_investing_screen_overview_accounts_coverage_and_not_managed() {
     assert!(nm.len() >= 6);
     let nm_txt = serde_json::to_string(nm).unwrap();
     assert!(nm_txt.contains("Daily strategies"));
-    assert!(nm_txt.contains("Placing or cancelling real orders"));
+    assert!(nm_txt.contains("Autonomous or unattended trading"));
     assert!(nm_txt.contains("Deposits, withdrawals, transfers"));
     assert!(nm_txt.contains("Shadow performance"));
 
@@ -1502,6 +1502,334 @@ fn header_status_dots_reflect_live_robinhood_and_models() {
     let (_, _, body) = http_req(&addr, "GET", "/");
     assert!(body.contains("id=\"rh-dot\" class=\"sdot sdot-red\""));
     assert!(body.contains("<span id=\"rh-label\">Connect Robinhood</span>"));
+
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+// ---------- approval-gated AI stock manager & trading ----------
+
+fn read_trading_log(dir: &std::path::Path) -> String {
+    std::fs::read_to_string(dir.join("trading_log.jsonl")).unwrap_or_default()
+}
+
+#[test]
+fn trading_ai_manager_switches_approval_and_browser_safety() {
+    let fake = FakeServer::start(market_router());
+    let dir = tempdir().unwrap();
+    let env = fake.env(dir.path());
+    // FakeServer::env sets INVESTOR_NO_BROWSER=1 so tests never open a real tab.
+    let (mut child, addr) = dashboard_start(&env);
+
+    // Sign-in dedupe: a second Connect click reuses the waiting login instead
+    // of launching another browser tab.
+    let (status, _, b1) = http_post_json(&addr, "/api/robinhood/connect", "{}");
+    assert_eq!(status, 200, "{b1}");
+    let first: Value = serde_json::from_str(&b1).unwrap();
+    assert_eq!(first["ok"], true);
+    assert_eq!(first["browser_opened"], false);
+    let (status, _, b2) = http_post_json(&addr, "/api/robinhood/connect", "{}");
+    assert_eq!(status, 200, "{b2}");
+    let second: Value = serde_json::from_str(&b2).unwrap();
+    assert_eq!(second["already_waiting"], true);
+    assert_eq!(second["browser_opened"], false);
+    assert_eq!(second["auth_url"], first["auth_url"]);
+
+    // Finish fake OAuth (the helper reuses the waiting login).
+    dashboard_fake_sign_in(&addr);
+
+    // Page exposes both switches and the order ticket.
+    let (status, _, page) = http_req(&addr, "GET", "/robinhood");
+    assert_eq!(status, 200);
+    for needle in [
+        "id=\"rh-manager-toggle\"",
+        "id=\"rh-approval-toggle\"",
+        "id=\"rh-preview-btn\"",
+        "id=\"rh-tick-btn\"",
+        "AI Stock Manager",
+        "Require my approval",
+        "rhToggleManager",
+        "rhToggleApproval",
+        "rhManagerTick",
+    ] {
+        assert!(page.contains(needle), "missing {needle}");
+    }
+
+    // Default status: manager OFF, approval required ON, signed in, can't trade.
+    let (status, _, body) = http_req(&addr, "GET", "/api/trading/status");
+    assert_eq!(status, 200, "{body}");
+    let st: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(st["active"], false);
+    assert_eq!(st["manager_enabled"], false);
+    assert_eq!(st["require_approval"], true);
+    assert_eq!(st["signed_in"], true);
+    assert_eq!(st["approval_required"], true);
+    assert_eq!(st["account"]["label"], "MCP");
+    assert_eq!(st["account"]["mask"], "••••3456");
+    assert_eq!(st["can_trade"], false);
+    assert_eq!(st["pending_proposals_count"], 0);
+    assert!(st["reasons"]
+        .to_string()
+        .contains("AI Stock Manager is OFF"));
+
+    // Preview is allowed while signed in, even with the manager OFF.
+    let order =
+        r#"{"symbol":"AAPL","side":"buy","type":"limit","quantity":1,"limit_price":120.50}"#;
+    let (status, _, body) = http_post_json(&addr, "/api/trading/preview", order);
+    assert_eq!(status, 200, "{body}");
+    let pv: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(pv["ok"], true);
+    assert_eq!(pv["dry_run"], true);
+    assert_eq!(pv["order"]["symbol"], "AAPL");
+    assert_eq!(pv["order"]["account_mask"], "••••3456");
+    assert!(pv["preview_text"]
+        .as_str()
+        .unwrap()
+        .contains("\"preview\":true"));
+    assert!(!body.contains("TEST123456"), "full account number leaked");
+
+    // Placing is refused while the manager switch is OFF.
+    let (status, _, body) = http_post_json(
+        &addr,
+        "/api/trading/place",
+        r#"{"symbol":"AAPL","side":"buy","type":"limit","quantity":1,"limit_price":120.50,"confirm":"APPROVE"}"#,
+    );
+    assert_eq!(status, 400);
+    assert!(body.contains("AI Stock Manager is OFF"), "{body}");
+
+    // Turn manager ON.
+    let (status, _, body) = http_post_json(&addr, "/api/trading/toggle", r#"{"active":true}"#);
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["ok"], true);
+    assert_eq!(v["active"], true);
+    let (_, _, body) = http_req(&addr, "GET", "/api/trading/status");
+    let st: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(st["active"], true);
+    assert_eq!(st["can_trade"], true);
+
+    // Missing confirm -> 400; confirm APPROVE -> submitted to fake Robinhood.
+    let no_confirm =
+        r#"{"symbol":"AAPL","side":"buy","type":"limit","quantity":1,"limit_price":120.50}"#;
+    let (status, _, body) = http_post_json(&addr, "/api/trading/place", no_confirm);
+    assert_eq!(status, 400);
+    assert!(body.contains("confirm must be APPROVE"), "{body}");
+    let with_confirm = r#"{"symbol":"AAPL","side":"buy","type":"limit","quantity":1,"limit_price":120.50,"confirm":"APPROVE"}"#;
+    let (status, _, body) = http_post_json(&addr, "/api/trading/place", with_confirm);
+    assert_eq!(status, 200, "{body}");
+    let placed: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(placed["ok"], true);
+    assert_eq!(placed["status"], "submitted");
+    assert!(placed["ref_id"]
+        .as_str()
+        .unwrap()
+        .starts_with("investor-mcp-"));
+    assert!(placed["result_text"]
+        .as_str()
+        .unwrap()
+        .contains("pending_approval"));
+    assert_eq!(placed["broker_approval_required"], true);
+    assert!(placed["note"].as_str().unwrap().contains("Robinhood app"));
+    assert!(!body.contains("TEST123456"));
+
+    // Cancel requires switch ON + confirmation.
+    let (status, _, _) = http_post_json(
+        &addr,
+        "/api/trading/cancel",
+        r#"{"order_id":"order-test-1","confirm":"yes"}"#,
+    );
+    assert_eq!(status, 400);
+    let (status, _, body) = http_post_json(
+        &addr,
+        "/api/trading/cancel",
+        r#"{"order_id":"order-test-1","confirm":"APPROVE"}"#,
+    );
+    assert_eq!(status, 200, "{body}");
+    let cancelled: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(cancelled["status"], "cancelled");
+
+    // Seed a saved Daily Mover slate with a GO play so the manager acts.
+    let session = investor_mcp::util::next_session_date(investor_mcp::util::now_unix()).0;
+    let seed = |id_suffix: &str, sym: &str, limit: f64| {
+        json!({
+            "session_date": session,
+            "plays": [{
+                "id": format!("{session}-{id_suffix}"),
+                "symbol": sym,
+                "direction": "LONG",
+                "style": "DIP_BUY",
+                "grade": "B",
+                "thesis": "seeded manager play",
+                "entry": {"reference": limit, "low": limit - 1.0, "high": limit + 1.0},
+                "stop": limit - 3.0,
+                "target_1": limit + 2.0,
+                "exit_by": session,
+                "mind": {"verdict": "GO", "headline": "Seeded GO for manager test"},
+                "account_fit": {"suggested_shares": 10.0, "account_size": 2200.0},
+                "sizing_example": {"shares": 10.0}
+            }]
+        })
+    };
+    let dm_dir = dir.path().join("strategies/daily_mover");
+    std::fs::create_dir_all(&dm_dir).unwrap();
+    std::fs::write(
+        dm_dir.join(format!("{session}.json")),
+        serde_json::to_string_pretty(&seed("01", "F", 25.0)).unwrap(),
+    )
+    .unwrap();
+
+    // Manager tick with Require my approval ON -> one pending proposal, no order sent.
+    let place_count_before = read_trading_log(dir.path())
+        .matches("\"action\":\"place\"")
+        .count();
+    let (status, _, body) = http_post_json(&addr, "/api/trading/manager/tick", "{}");
+    assert_eq!(status, 200, "{body}");
+    let tick: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(tick["ok"], true);
+    assert_eq!(tick["summary"]["created"], 1);
+    assert_eq!(tick["summary"]["submitted"], 0);
+    assert_eq!(tick["summary"]["pending"], 1);
+    assert_eq!(
+        read_trading_log(dir.path())
+            .matches("\"action\":\"place\"")
+            .count(),
+        place_count_before,
+        "approval-required tick must not place an order"
+    );
+    let (_, _, body) = http_req(&addr, "GET", "/api/trading/status");
+    let st: Value = serde_json::from_str(&body).unwrap();
+    let props = st["proposals"].as_array().unwrap();
+    assert_eq!(props.len(), 1);
+    let prop = &props[0];
+    assert_eq!(prop["status"], "pending");
+    assert_eq!(prop["order"]["symbol"], "F");
+    assert_eq!(prop["order"]["side"], "buy");
+    assert_eq!(prop["order"]["type"], "limit");
+    assert_eq!(prop["order"]["quantity"], "10");
+    assert_eq!(prop["order"]["limit_price"], "25.00");
+    let prop_id = prop["id"].as_str().unwrap().to_string();
+
+    // Second tick does not duplicate the handled play.
+    let (status, _, body) = http_post_json(&addr, "/api/trading/manager/tick", "{}");
+    assert_eq!(status, 200, "{body}");
+    let tick2: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(tick2["summary"]["created"], 0);
+
+    // Approve proposal with wrong confirmation -> 400; with APPROVE -> submitted.
+    let (status, _, body) = http_post_json(
+        &addr,
+        "/api/trading/proposals/approve",
+        &json!({"id": prop_id, "confirm": "no"}).to_string(),
+    );
+    assert_eq!(status, 400);
+    assert!(body.contains("confirm must be APPROVE"));
+    let (status, _, body) = http_post_json(
+        &addr,
+        "/api/trading/proposals/approve",
+        &json!({"id": prop_id, "confirm": "APPROVE"}).to_string(),
+    );
+    assert_eq!(status, 200, "{body}");
+    let ap: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(ap["ok"], true);
+    assert_eq!(ap["proposal"]["status"], "submitted");
+    assert!(ap["result"]["ref_id"]
+        .as_str()
+        .unwrap()
+        .starts_with("investor-mcp-"));
+    assert_eq!(
+        read_trading_log(dir.path())
+            .matches("\"action\":\"place\"")
+            .count(),
+        place_count_before + 1
+    );
+
+    // Turning Require my approval OFF while manager is ON is refused.
+    let (status, _, body) = http_post_json(
+        &addr,
+        "/api/trading/approval",
+        r#"{"require_approval":false,"confirm":"ALLOW_UNATTENDED"}"#,
+    );
+    assert_eq!(status, 400);
+    assert!(body.contains("Turn the AI Stock Manager OFF"), "{body}");
+
+    // Manager OFF, turn approval off (needs typed confirm), then manager ON
+    // without approval (needs typed confirm) -> next tick auto-submits new GO play.
+    let (status, _, _) = http_post_json(&addr, "/api/trading/toggle", r#"{"active":false}"#);
+    assert_eq!(status, 200);
+    let (status, _, body) = http_post_json(
+        &addr,
+        "/api/trading/approval",
+        r#"{"require_approval":false}"#,
+    );
+    assert_eq!(status, 400);
+    assert!(body.contains("ALLOW_UNATTENDED"));
+    let (status, _, body) = http_post_json(
+        &addr,
+        "/api/trading/approval",
+        r#"{"require_approval":false,"confirm":"ALLOW_UNATTENDED"}"#,
+    );
+    assert_eq!(status, 200, "{body}");
+    let (status, _, body) = http_post_json(&addr, "/api/trading/toggle", r#"{"active":true}"#);
+    assert_eq!(status, 400);
+    assert!(body.contains("ALLOW_UNATTENDED"));
+    let (status, _, body) = http_post_json(
+        &addr,
+        "/api/trading/toggle",
+        r#"{"active":true,"confirm":"ALLOW_UNATTENDED"}"#,
+    );
+    assert_eq!(status, 200, "{body}");
+    let st: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(st["status"]["require_approval"], false);
+    assert_eq!(st["status"]["active"], true);
+    assert_eq!(st["status"]["can_trade"], true);
+
+    // Seed a second GO play and tick -> auto-submitted without a proposal wait.
+    std::fs::write(
+        dm_dir.join(format!("{session}.json")),
+        serde_json::to_string_pretty(&seed("02", "SOFI", 35.0)).unwrap(),
+    )
+    .unwrap();
+    let (status, _, body) = http_post_json(&addr, "/api/trading/manager/tick", "{}");
+    assert_eq!(status, 200, "{body}");
+    let tick3: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(tick3["summary"]["created"], 1);
+    assert_eq!(tick3["summary"]["submitted"], 1);
+    assert_eq!(tick3["summary"]["pending"], 0);
+    assert_eq!(
+        read_trading_log(dir.path())
+            .matches("\"action\":\"place\"")
+            .count(),
+        place_count_before + 2
+    );
+    assert!(read_trading_log(dir.path()).contains("SOFI"));
+    let (_, _, body) = http_req(&addr, "GET", "/api/trading/status");
+    let st: Value = serde_json::from_str(&body).unwrap();
+    let auto = st["proposals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["order"]["symbol"] == "SOFI")
+        .unwrap();
+    assert_eq!(auto["status"], "submitted");
+    assert_eq!(auto["auto"], true);
+    assert_eq!(st["pending_proposals_count"], 0);
+
+    // Local state/log files are owner-only and never contain OAuth tokens.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        for f in ["trading_state.json", "trading_log.jsonl"] {
+            let mode = std::fs::metadata(dir.path().join(f))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o600, "{f} must be owner-only");
+        }
+    }
+    let log = read_trading_log(dir.path());
+    assert!(!log.contains("test-access-token") && !log.contains("test-refresh-token"));
+    assert!(!log.contains("TEST123456"));
 
     let _ = child.kill();
     let _ = child.wait();

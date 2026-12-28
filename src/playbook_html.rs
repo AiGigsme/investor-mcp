@@ -1498,7 +1498,7 @@ pub fn render_strategy_page(
   <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="rh-title">
     <div class="modal-head">
       <div><h2 id="rh-title">Robinhood connection</h2>
-      <p class="modal-sub">Sign in to Robinhood's official Trading MCP <b>right here</b> — no Claude Code or separate MCP client needed. Robinhood's OAuth page handles the login in your browser; this app stores the resulting tokens owner-only on this computer and can run <b>read-only</b> account tools. It never sees your Robinhood password and never places real orders.</p></div>
+      <p class="modal-sub">Sign in to Robinhood's official Trading MCP <b>right here</b> — no Claude Code or separate MCP client needed. Robinhood's OAuth page handles the login in your browser; this app stores the resulting tokens owner-only on this computer and can run <b>read-only</b> account tools. Equity orders are only possible through the approval-gated AI Stock Manager panel (default OFF). It never sees your Robinhood password.</p></div>
       <button type="button" onclick="closeRobinhood()">✕ Close</button>
     </div>
     <div id="rh-body"><p class="key-hint">Loading Robinhood connection…</p></div>
@@ -1726,7 +1726,7 @@ pub fn render_strategy_page(
     try{
       var j=await window.rhPost('/api/robinhood/connect',{});
       rhSetMsg('Browser opened for Robinhood sign-in. Approve access there; this panel updates automatically. If no tab opened, click the link in the card.',true);
-      if(!j.browser_opened && j.auth_url){ try{ window.open(j.auth_url,'_blank','noopener'); }catch(_e){} }
+      if(!j.browser_opened && !j.already_waiting && j.auth_url){ try{ window.open(j.auth_url,'_blank','noopener'); }catch(_e){} }
       await loadRobinhood(true);
     }catch(e){ rhSetMsg('Could not start Robinhood sign-in: '+e.message,false); if(btn){ btn.disabled=false; btn.textContent='Sign in with Robinhood'; } }
   };
@@ -1798,7 +1798,7 @@ pub fn render_strategy_page(
         html+='</div>';
         var writes=tools.filter(function(t){return !t.read_only;});
         if(writes.length){
-          html+='<div class="rh-section"><h3>Trading / account-changing tools ('+writes.length+') — never run by investor-mcp</h3><p class="key-hint">These tools can change your account or place orders. This app refuses to call them: real orders go only through Robinhood\'s official MCP in your own MCP client with explicit approval in the Robinhood flow.</p><div class="rh-tool-list">';
+          html+='<div class="rh-section"><h3>Write / account-changing tools ('+writes.length+')</h3><p class="key-hint">Equity review/place/cancel are reachable only through the approval-gated AI Stock Manager + order ticket above. All other write tools (options/crypto orders, watchlists, alerts, scans, exercise/decline) are refused by this app.</p><div class="rh-tool-list">';
           writes.forEach(function(t){ html+='<span class="chip" title="'+esc(t.description||'')+'">'+esc(t.name)+'</span>'; });
           html+='</div></div>';
         }
@@ -2188,7 +2188,30 @@ const RH_PAGE_CSS: &str = r#"
 .rh-signin-card{border:1px solid rgba(52,211,153,.35);border-radius:18px;background:linear-gradient(180deg,rgba(16,34,44,.8),rgba(9,14,26,.6));padding:18px 18px 16px;margin-top:14px}
 .rh-signin-card h2{margin:0 0 4px;font-size:20px}
 .rh-signin-card p{margin:0 0 10px;font-size:12.5px;color:#c7d5ea;line-height:1.55;max-width:820px}
-@media(max-width:860px){.rh-cov-grid{grid-template-columns:1fr}.rh-kv{grid-template-columns:1fr 1fr}}
+.rh-switch-row{display:flex;gap:10px;flex-wrap:wrap;margin:10px 0}
+.rh-switch{display:flex;align-items:flex-start;gap:9px;border:1px solid var(--line);border-radius:12px;padding:9px 11px;background:rgba(7,11,20,.35);font-size:12px;flex:1;min-width:270px}
+.rh-switch.on{border-color:rgba(52,211,153,.4);background:rgba(52,211,153,.06)}
+.rh-switch.danger.on{border-color:rgba(248,113,113,.5);background:rgba(248,113,113,.06)}
+.rh-toggle{position:relative;width:42px;height:22px;border-radius:999px;border:1px solid var(--line);background:#1e293b;cursor:pointer;padding:0;flex:0 0 42px;margin-top:2px}
+.rh-toggle:after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#94a3b8;transition:.15s}
+.rh-toggle.on{background:rgba(52,211,153,.3);border-color:rgba(52,211,153,.6)}
+.rh-toggle.on:after{left:22px;background:#34d399}
+.rh-toggle.danger.on{background:rgba(248,113,113,.3);border-color:rgba(248,113,113,.6)}
+.rh-toggle.danger.on:after{left:22px;background:#f87171}
+.rh-trade-grid{display:grid;grid-template-columns:1.2fr .9fr;gap:12px;margin-top:10px}
+.rh-trade-box{border:1px solid var(--line);border-radius:14px;background:rgba(7,11,20,.35);padding:12px 13px;min-width:0}
+.rh-trade-box h3{margin:0 0 7px;font-size:14px}
+.rh-form-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.rh-form-grid label{display:flex;flex-direction:column;gap:3px;font-size:9.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;font-weight:800}
+.rh-form-grid input,.rh-form-grid select{background:#070d18;border:1px solid var(--line);color:var(--text);border-radius:8px;padding:6px 8px;font-size:12px;text-transform:none;letter-spacing:0}
+.rh-proposal{border:1px solid var(--line);border-radius:11px;padding:8px 10px;margin:7px 0;background:rgba(7,11,20,.45);font-size:11.5px;line-height:1.5}
+.rh-proposal.pending{border-color:rgba(251,191,36,.45)}
+.rh-proposal.submitted{border-color:rgba(52,211,153,.4)}
+.rh-proposal.error{border-color:rgba(248,113,113,.45)}
+.rh-log{list-style:none;margin:6px 0 0;padding:0;font-size:11px;line-height:1.5}
+.rh-log li{padding:4px 0;border-top:1px dashed rgba(148,163,184,.16)}
+.rh-danger-btn{background:rgba(248,113,113,.16);border-color:rgba(248,113,113,.55);color:#fecaca}
+@media(max-width:860px){.rh-cov-grid{grid-template-columns:1fr}.rh-kv{grid-template-columns:1fr 1fr}.rh-trade-grid{grid-template-columns:1fr}.rh-form-grid{grid-template-columns:1fr 1fr}}
 @media print{.rh-toolbar,.rh-cta,.hero-actions{display:none}details{display:block}}
 "#;
 
@@ -2219,7 +2242,7 @@ pub fn render_robinhood_page(dashboard: bool) -> String {
         "<p class=\"eyebrow\">Official Robinhood Trading MCP · OAuth 2.1 + PKCE · US brokerage</p>",
     );
     html.push_str("<h1>Robinhood <span>investing</span> &amp; MCP control room</h1>");
-    html.push_str("<p class=\"lede\">Your connected accounts, portfolios and positions next to a clear map of what the Robinhood MCP manages, what investor-mcp runs locally, and what this app will never do (place real orders).</p>");
+    html.push_str("<p class=\"lede\">Your connected accounts, portfolios and positions, an approval-gated AI stock manager with its own ON/OFF switches, and a clear map of what the Robinhood MCP manages vs what stays local.</p>");
     html.push_str("</div>");
     html.push_str("<div class=\"regime\" id=\"rh-hero-box\"><span class=\"regime-k\">MCP connection</span><b id=\"rh-hero-status\">Loading…</b><small id=\"rh-hero-sub\">Checking connection…</small></div>");
     html.push_str("</div>");
@@ -2230,12 +2253,12 @@ pub fn render_robinhood_page(dashboard: bool) -> String {
     html.push_str("<span class=\"chip\" id=\"rh-chip-expiry\">Token —</span>");
     html.push_str("</div></header>");
     html.push_str("<div id=\"rh-page-root\"><div class=\"rh-empty\">Loading Robinhood connection and accounts…</div></div>");
-    html.push_str("<footer><div><b>Read-only snapshot.</b> Account and position data comes from the read-only tools of Robinhood's official Trading MCP. investor-mcp never runs trading/write tools and never places orders. Not investment advice.</div><div style=\"margin-top:6px\"><b>What stays local:</b> 7 Plays, Daily Mover and Ride &amp; Sell strategies, shadow performance, paper book and AI research are computed locally — the Robinhood MCP does not manage them.</div></footer>");
+    html.push_str("<footer><div><b>You are in control.</b> Account and position data comes from the read-only tools of Robinhood's official Trading MCP. Equity buys/sells can only be submitted when the AI Stock Manager switch is ON and you explicitly approve; with Require my approval ON, Robinhood human trade approval must also be ON so every order waits for you in the Robinhood app. Other write tools remain refused; nothing trades while the manager switch is OFF. Not investment advice.</div><div style=\"margin-top:6px\"><b>What stays local:</b> 7 Plays, Daily Mover and Ride &amp; Sell strategies, shadow performance, paper book and AI research are computed locally — the Robinhood MCP does not manage them.</div></footer>");
     html.push_str("</div>");
 
     html.push_str(r#"<script>
 (function(){
-  var __data=null, __overview=null, __timer=null;
+  var __data=null, __overview=null, __trade=null, __timer=null, __rhTradeMsg='', __rhTradeMsgOk=true;
   function esc(v){ return String(v==null?'':v).replace(/[&<>"']/g,function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
   function fmtUsd(x,cur){ if(x==null||isNaN(x)) return '—'; try{ return new Intl.NumberFormat('en-US',{style:'currency',currency:cur||'USD',maximumFractionDigits:2,minimumFractionDigits:2}).format(x); }catch(e){ return '$'+Number(x).toFixed(2); } }
   function fmtNum(x,d){ if(x==null||isNaN(x)) return '—'; return Number(x).toLocaleString('en-US',{maximumFractionDigits:(d==null?2:d)}); }
@@ -2249,7 +2272,7 @@ pub fn render_robinhood_page(dashboard: bool) -> String {
     var b=document.getElementById('rh-connect-btn'); if(b){ b.disabled=true; b.textContent='Opening Robinhood sign-in…'; }
     try{
       var j=await postJson('/api/robinhood/connect',{});
-      if(!j.browser_opened && j.auth_url){ try{ window.open(j.auth_url,'_blank','noopener'); }catch(e){} }
+      if(!j.browser_opened && !j.already_waiting && j.auth_url){ try{ window.open(j.auth_url,'_blank','noopener'); }catch(e){} }
       await loadAll(true);
     }catch(e){ alert('Could not start Robinhood sign-in: '+e.message); if(b){ b.disabled=false; b.textContent='Sign in with Robinhood'; } }
   };
@@ -2270,6 +2293,85 @@ pub fn render_robinhood_page(dashboard: bool) -> String {
       var j=await postJson('/api/robinhood/call',{tool:t.name,arguments:args});
       if(out){ out.className='ktest ok'; out.innerHTML=''; var pre=document.createElement('pre'); pre.className='rh-result'; pre.textContent=j.text||''; out.appendChild(pre); }
     }catch(e){ if(out){ out.className='ktest fail'; out.textContent='✗ '+e.message; } }
+  };
+  window.__rhPreview=null;
+  window.rhTicketType=function(){ var t=document.getElementById('rh-type'); var l=document.getElementById('rh-limit'); if(l){ l.disabled=!!(t&&t.value==='market'); if(l.disabled) l.value=''; } };
+  window.rhClearTicket=function(){ ['rh-sym','rh-qty','rh-limit','rh-cancel-id'].forEach(function(id){ var e=document.getElementById(id); if(e) e.value=''; }); var t=document.getElementById('rh-type'); if(t){ t.value='limit'; } window.rhTicketType(); var a=document.getElementById('rh-preview-area'); if(a) a.innerHTML=''; window.__rhPreview=null; };
+  window.rhOrderPayload=function(){
+    var sym=(document.getElementById('rh-sym')||{}).value||''; sym=sym.trim().toUpperCase();
+    var side=(document.getElementById('rh-side')||{}).value||'buy';
+    var type=(document.getElementById('rh-type')||{}).value||'limit';
+    var qty=((document.getElementById('rh-qty')||{}).value||'').trim();
+    var limit=((document.getElementById('rh-limit')||{}).value||'').trim();
+    var tif=(document.getElementById('rh-tif')||{}).value||'gfd';
+    if(!sym) throw new Error('Enter a symbol.');
+    if(!qty) throw new Error('Enter a share quantity.');
+    var o={symbol:sym,side:side,type:type,quantity:qty,time_in_force:tif};
+    if(type==='limit'){ if(!limit) throw new Error('Enter a limit price.'); o.limit_price=limit; }
+    return o;
+  };
+  window.rhTradeMsg=function(msg,ok){ __rhTradeMsg=msg||''; __rhTradeMsgOk=!!ok; };
+  window.rhToggleManager=async function(){
+    var t=__trade||{}; var target=!t.active; var payload={active:target};
+    if(target && t.require_approval===false){
+      if(!confirm('Require my approval is OFF. Turning the AI Stock Manager ON means it may submit orders WITHOUT asking you in this app (orders still wait in Robinhood if Robinhood approval is ON). Continue?')) return;
+      payload.confirm='ALLOW_UNATTENDED';
+    }
+    try{ var j=await postJson('/api/trading/toggle',payload); window.rhTradeMsg('AI Stock Manager '+(j.active?'ON':'OFF')+'.',true); await loadAll(true); }
+    catch(e){ window.rhTradeMsg('Could not change AI Stock Manager switch: '+e.message,false); await loadAll(true); }
+  };
+  window.rhToggleApproval=async function(){
+    var t=__trade||{}; var target=!(t.require_approval!==false); var payload={require_approval:target};
+    if(!target){
+      if(!confirm('Turn Require my approval OFF?\n\nWhen OFF, the AI Stock Manager can submit orders WITHOUT asking you in this app. If Robinhood human approval is also OFF, orders can execute immediately with real money. This is autonomous trading. Continue?')) return;
+      payload.confirm='ALLOW_UNATTENDED';
+    }
+    try{ var j=await postJson('/api/trading/approval',payload); window.rhTradeMsg('Require my approval '+(j.require_approval?'ON':'OFF')+'.',true); await loadAll(true); }
+    catch(e){ window.rhTradeMsg('Could not change approval switch: '+e.message,false); await loadAll(true); }
+  };
+  window.rhManagerTick=async function(){
+    var b=document.getElementById('rh-tick-btn'); if(b){ b.disabled=true; b.textContent='Checking…'; }
+    try{ var j=await postJson('/api/trading/manager/tick',{}); var s=j.summary||{}; window.rhTradeMsg('Manager check: '+j.note+ (s.note?' '+s.note:''),true); await loadAll(true); }
+    catch(e){ window.rhTradeMsg('Manager check failed: '+e.message,false); await loadAll(true); }
+  };
+  window.rhProposal=async function(id,approve){
+    if(approve){
+      if(!confirm('Approve this proposal and submit the order to Robinhood?\n\nOrder: '+id+'\nRobinhood human approval must be ON so the order waits for your approval in the Robinhood app.')) return;
+      try{ var j=await postJson('/api/trading/proposals/approve',{id:id,confirm:'APPROVE'}); window.rhTradeMsg('Approved and submitted ('+(j.proposal&&j.proposal.ref_id||'')+'). '+(j.result&&j.result.note||''),true); await loadAll(true); }
+      catch(e){ window.rhTradeMsg('Proposal not submitted: '+e.message,false); await loadAll(true); }
+    } else {
+      if(!confirm('Decline this proposal? Nothing will be sent to Robinhood.')) return;
+      try{ await postJson('/api/trading/proposals/decline',{id:id,confirm:'DECLINE'}); window.rhTradeMsg('Proposal declined; nothing sent.',true); await loadAll(true); }
+      catch(e){ window.rhTradeMsg('Could not decline: '+e.message,false); await loadAll(true); }
+    }
+  };
+  window.rhPreviewOrder=function(){
+    var area=document.getElementById('rh-preview-area'); if(area) area.innerHTML='<p class="key-hint">Previewing with Robinhood…</p>';
+    var o; try{ o=window.rhOrderPayload(); }catch(e){ if(area) area.innerHTML='<div class="banner amber">'+esc(e.message)+'</div>'; return; }
+    postJson('/api/trading/preview',o).then(function(j){
+      window.__rhPreview=j;
+      var t=__trade||{}; var can=!!t.can_trade;
+      var html='<div class="rh-proposal pending"><b>Preview only — nothing placed.</b> '+esc((j.order&&j.order.symbol)||o.symbol)+' '+esc((j.order&&j.order.side)||o.side)+' '+esc((j.order&&j.order.type)||o.type)+' '+esc((j.order&&j.order.quantity)||o.quantity)+' @ '+esc((j.order&&j.order.limit_price)||'market')+' · '+esc(j.order&&j.order.time_in_force||'gfd')+'<pre class="rh-result">'+esc(j.preview_text||'')+'</pre>';
+      if(can){ html+='<div class="key-controls" style="margin-top:8px"><button type="button" class="rh-danger-btn" id="rh-place-btn" onclick="rhPlaceOrder()">Place order — I approve</button><span class="key-hint" style="margin:0">'+(t.require_approval===false?'Approval is OFF — this will submit immediately (Robinhood approval may still hold it).':'Submits to Robinhood where human approval then applies.')+'</span></div>'; }
+      else { html+='<p class="key-hint" style="color:var(--amber)">Placing is disabled: '+esc(((t.reasons||[]).join(' · '))||'not ready')+'</p>'; }
+      html+='</div>';
+      var a=document.getElementById('rh-preview-area'); if(a) a.innerHTML=html;
+    }).catch(function(e){ var a=document.getElementById('rh-preview-area'); if(a) a.innerHTML='<div class="banner amber">'+esc(e.message)+'</div>'; });
+  };
+  window.rhPlaceOrder=async function(){
+    var p=window.__rhPreview; if(!p||!p.order){ alert('Preview the order first.'); return; }
+    var o=p.order; var t=__trade||{};
+    var msg='PLACE ORDER?\n\n'+o.side.toUpperCase()+' '+o.quantity+' '+o.symbol+' ('+o.type+(o.limit_price?(' @ $'+o.limit_price):'')+', '+o.time_in_force+')\nAccount: '+o.account+' '+o.account_mask+'\n\n'+(t.require_approval===false?'Require my approval is OFF — this submits without asking you here.':'Robinhood human approval is required, so you will confirm/deny in the Robinhood app.')+'\n\nClick OK to approve and submit.';
+    if(!confirm(msg)) return;
+    var payload={symbol:o.symbol,side:o.side,type:o.type,quantity:o.quantity,time_in_force:o.time_in_force,confirm:'APPROVE'}; if(o.limit_price) payload.limit_price=o.limit_price;
+    try{ var j=await postJson('/api/trading/place',payload); window.rhTradeMsg('Order submitted ('+(j.ref_id||'')+'). '+((j.result_text||'').slice(0,300))+' '+(j.note||''),true); window.__rhPreview=null; await loadAll(true); }
+    catch(e){ window.rhTradeMsg('Order not placed: '+e.message,false); await loadAll(true); }
+  };
+  window.rhCancelOrder=async function(){
+    var id=((document.getElementById('rh-cancel-id')||{}).value||'').trim(); if(!id){ alert('Enter an order ID to cancel.'); return; }
+    if(!confirm('Cancel order '+id+'?\n\nThis sends cancel_equity_order to Robinhood.')) return;
+    try{ var j=await postJson('/api/trading/cancel',{order_id:id,confirm:'APPROVE'}); window.rhTradeMsg('Cancel sent for '+id+'. '+((j.result_text||'').slice(0,240)),true); await loadAll(true); }
+    catch(e){ window.rhTradeMsg('Cancel failed: '+e.message,false); await loadAll(true); }
   };
   window.rhFilterCatalog=function(){ renderCatalog(); };
   function renderCatalog(){
@@ -2294,7 +2396,8 @@ pub fn render_robinhood_page(dashboard: bool) -> String {
         html+='<div class="ktest" id="rh-tout-'+idx+'"></div></details>';
       } else {
         html+='<details class="rh-tool"><summary class="rh-tool-title"><span class="rh-tool-code">'+esc(t.name)+'</span><span class="rh-status warn">trading / write — never called here</span><span class="key-hint" style="margin:0">'+short+'</span></summary>';
-        html+='<p class="key-hint">'+desc+'</p><p class="key-hint">investor-mcp refuses to call this tool. Any real order or account change must go through Robinhood\'s official MCP with explicit approval in Robinhood.</p></details>';
+        var gate=(t.name==='place_equity_order'||t.name==='cancel_equity_order'||t.name==='review_equity_order')?'Equity order tools are reachable only through the approval-gated trading panel above (manager switch + explicit approval + Robinhood human approval for placement).':'investor-mcp refuses to call this tool; use the Robinhood app or an official Trading MCP client with explicit approval.';
+        html+='<p class="key-hint">'+desc+'</p><p class="key-hint">'+gate+'</p></details>';
       }
     });
     var c=document.getElementById('rh-tool-count'); if(c) c.textContent=shown+' of '+tools.length+' tools shown';
@@ -2348,14 +2451,15 @@ pub fn render_robinhood_page(dashboard: bool) -> String {
   function renderCoverage(o){
     var cov=o.coverage||{}; var cats=cov.categories||[]; var nm=o.not_managed||[];
     var html='<div class="rh-cov-grid">';
-    html+='<div class="rh-cov-card"><h3>✅ What the Robinhood MCP manages</h3><p class="rh-sec-sub" style="margin-bottom:0">Official Trading MCP tool surface: <b>'+(cov.total_tools||0)+'</b> tools = <b>'+(cov.read_only_tools||0)+'</b> read-only (runnable in this app) + <b>'+(cov.write_tools||0)+'</b> trading/write (listed only — refused here).</p>';
+    html+='<div class="rh-cov-card"><h3>✅ What the Robinhood MCP manages</h3><p class="rh-sec-sub" style="margin-bottom:0">Official Trading MCP tool surface: <b>'+(cov.total_tools||0)+'</b> tools = <b>'+(cov.read_only_tools||0)+'</b> read-only + <b>'+(cov.write_tools||0)+'</b> write. Read-only tools run here; <b>equity review/place/cancel</b> is approval-gated in the trading panel above (switch + your approval + Robinhood approval); all other write tools remain listed only and refused.</p>';
     if(!cats.length){ html+='<div class="rh-empty">Sign in and refresh tools to list the Robinhood MCP tool catalog.</div>'; }
     else{
       html+='<ul class="rh-cov-list">';
       cats.forEach(function(c){
         var names=(c.tools||[]).map(function(t){return t.name;});
         var shown=names.slice(0,8); var more=names.length-shown.length;
-        html+='<li><b>'+esc(c.name)+'</b> <span class="rh-badge '+(c.runnable_in_app?'ok':'warn')+'">'+(c.runnable_in_app?esc(c.count)+' read-only · runnable here':esc(c.count)+' write · listed only')+'</span>';
+        var label=c.id==='trading'?(esc(c.count)+' write · equity orders approval-gated'):(c.runnable_in_app?esc(c.count)+' read-only · runnable here':esc(c.count)+' write · listed only');
+        html+='<li><b>'+esc(c.name)+'</b> <span class="rh-badge '+(c.runnable_in_app?'ok':'warn')+'">'+label+'</span>';
         html+='<div class="rh-cov-tools">'+shown.map(function(n){return '<code>'+esc(n)+'</code>';}).join('')+(more>0?'<code>+' + more + ' more</code>':'')+'</div></li>';
       });
       html+='</ul>';
@@ -2368,6 +2472,66 @@ pub fn render_robinhood_page(dashboard: bool) -> String {
       html+='</li>';
     });
     html+='</ul></div></div>';
+    return html;
+  }
+  function renderTradingLog(entries){
+    if(!entries || !entries.length) return '<p class="key-hint">No trading activity yet.</p>';
+    var h='<ul class="rh-log">';
+    entries.slice().reverse().slice(0,10).forEach(function(e){
+      var o=e.order||{}; var what=esc(e.action||'')+' '+(o.symbol?('· '+esc(o.symbol)+' '+esc(o.side||'')+' '+esc(o.quantity||'')+' @ '+esc(o.limit_price||'mkt')):'')+(e.active!=null?(' · '+(e.active?'ON':'OFF')):'')+(e.require_approval!=null?(' · approval '+(e.require_approval?'ON':'OFF')):'');
+      var ok=e.ok!==false;
+      h+='<li><span class="rh-mask">'+esc(String(e.ts||'').replace('T',' ').slice(0,19))+'</span> · <b>'+what+'</b>'+(ok?'':' · <span style="color:var(--red)">'+esc(e.error||'failed')+'</span>')+'</li>';
+    });
+    return h+'</ul>';
+  }
+  function renderProposals(t){
+    var ps=t.proposals||[]; if(!ps.length) return '<p class="key-hint">No AI manager proposals yet. When a saved play has a GO verdict, it will appear here (or be submitted automatically if Require my approval is OFF).</p>';
+    var h='';
+    ps.slice(0,8).forEach(function(p){
+      var o=p.order||{}; var st=String(p.status||'');
+      var cls=st==='pending'?'pending':(st==='submitted'?'submitted':(st==='error'?'error':''));
+      var badge=st==='pending'?'warn':(st==='submitted'?'ok':(st==='error'?'warn':''));
+      h+='<div class="rh-proposal '+cls+'"><b>'+esc(o.symbol||'')+'</b> '+esc(o.side||'buy')+' '+esc(o.type||'limit')+' '+esc(o.quantity||'')+' @ '+esc(o.limit_price||'mkt')+' <span class="rh-badge">'+esc(o.strategy_id||'')+'</span> <span class="rh-badge '+badge+'">'+esc(st)+'</span>';
+      if(p.auto) h+=' <span class="rh-badge warn">auto</span>';
+      if(o.headline) h+='<div class="rh-cov-meta">'+esc(o.headline)+'</div>';
+      if(o.thesis) h+='<div class="rh-cov-meta">'+esc(String(o.thesis).slice(0,180))+'</div>';
+      if(p.ref_id) h+='<div class="rh-cov-meta">ref: '+esc(p.ref_id)+'</div>';
+      if(p.error) h+='<div class="rh-cov-meta" style="color:var(--red)">'+esc(p.error)+'</div>';
+      if(p.result_text && st==='submitted') h+='<div class="rh-cov-meta" style="color:var(--green)">'+esc(String(p.result_text).slice(0,240))+'</div>';
+      if(st==='pending') h+='<div class="key-controls" style="margin-top:6px"><button type="button" class="primary" onclick="rhProposal('+JSON.stringify(p.id)+',true)">Approve &amp; submit</button><button type="button" onclick="rhProposal('+JSON.stringify(p.id)+',false)">Decline</button></div>';
+      h+='</div>';
+    });
+    return h;
+  }
+  function renderTrading(){
+    var t=__trade||{}; var active=!!t.active; var req=t.require_approval!==false; var approval=t.approval_required;
+    var html='<h2 class="rh-sec-title" id="trading">AI stock manager &amp; orders — you are in control</h2><p class="rh-sec-sub">Two switches: turn the <b>AI Stock Manager</b> ON/OFF, and choose whether it must have <b>your approval</b>. Equity buys/sells only. Nothing operates unless you switch the manager ON; with Require my approval ON, manager proposals wait in this app for your Approve and Robinhood must also require human approval. With Require my approval OFF, the manager may submit without asking you here.</p>';
+    html+='<div class="rh-switch-row">';
+    html+='<div class="rh-switch '+(active?'on':'')+'"><button type="button" class="rh-toggle '+(active?'on':'')+'" id="rh-manager-toggle" aria-label="AI Stock Manager switch" aria-pressed="'+(active?'true':'false')+'" onclick="rhToggleManager()"></button><div><b>AI Stock Manager: '+(active?'ON':'OFF')+'</b><div class="rh-cov-meta">Default OFF. When ON, it checks today\'s saved GO plays (grade A/B) and either queues proposals or submits according to the approval switch. Background check every 20s while the dashboard is open.</div></div></div>';
+    html+='<div class="rh-switch danger '+(req?'on':'')+'"><button type="button" class="rh-toggle danger '+(req?'on':'')+'" id="rh-approval-toggle" aria-label="Require my approval switch" aria-pressed="'+(req?'true':'false')+'" onclick="rhToggleApproval()"></button><div><b>Require my approval: '+(req?'ON':'OFF')+'</b><div class="rh-cov-meta">'+(req?'Manager proposals wait for your Approve here. Robinhood human trade approval must be ON in the Robinhood app, so each order also waits for you there.':'<b style="color:var(--red)">Autonomous mode:</b> the manager may submit orders WITHOUT asking you here. '+(approval===true?'Robinhood human approval is still ON, so orders wait in the Robinhood app.':(approval===false?'Robinhood human approval is OFF too — orders can execute immediately.':''))+'</div></div></div>';
+    html+='</div>';
+    if(t.reasons && t.reasons.length) html+='<div class="banner amber" style="margin-top:8px"><b>Not ready:</b> '+t.reasons.map(esc).join(' · ')+'</div>';
+    if(t.warnings && t.warnings.length) html+='<div class="banner amber" style="margin-top:8px"><b>Warnings:</b> '+t.warnings.map(esc).join(' · ')+'</div>';
+    html+='<div class="key-controls" style="margin-top:8px"><span class="rh-status '+(t.account?'ok':'warn')+'">'+esc(t.account?('MCP account '+t.account.label+' '+t.account.mask):'MCP account unavailable')+'</span>';
+    html+='<span class="rh-status '+(approval===true?'ok':(approval===false?'warn':''))+'">Robinhood human approval: '+(approval===true?'ON':(approval===false?'OFF':(t.signed_in?'unknown':'not signed in')))+'</span>';
+    html+='<span class="rh-status '+(active&&!req?'warn':'')+'">'+(active&&!req?'Autonomous mode':'Approval mode')+'</span>';
+    if(t.pending_approvals_count!=null) html+='<span class="rh-status '+(t.pending_approvals_count?'warn':'')+'">Robinhood pending approvals: '+esc(t.pending_approvals_count)+'</span>';
+    if(t.last_tick_at) html+='<span class="key-hint" style="margin:0">Manager last checked '+esc(String(t.last_tick_at).replace('T',' ').slice(0,19))+'</span>';
+    html+='<button type="button" id="rh-tick-btn" onclick="rhManagerTick()">Run manager check now</button></div>';
+    if(t.last_tick_summary && t.last_tick_summary.note) html+='<p class="key-hint">'+esc(t.last_tick_summary.note)+'</p>';
+    if(__rhTradeMsg) html+='<div class="banner '+(__rhTradeMsgOk?'green':'amber')+'" style="margin-top:8px">'+esc(__rhTradeMsg)+'</div>';
+    html+='<div class="rh-trade-box" style="margin-top:10px"><h3>Manager proposals &amp; actions'+(t.pending_proposals_count?(' · '+t.pending_proposals_count+' pending'):'')+'</h3>'+renderProposals(t)+'</div>';
+    html+='<div class="rh-trade-grid"><div class="rh-trade-box"><h3>Manual equity order</h3><div class="rh-form-grid">';
+    html+='<label for="rh-sym">Symbol<input id="rh-sym" placeholder="AAPL" autocomplete="off" spellcheck="false"></label>';
+    html+='<label for="rh-side">Side<select id="rh-side"><option value="buy">Buy</option><option value="sell">Sell</option></select></label>';
+    html+='<label for="rh-type">Order type<select id="rh-type" onchange="rhTicketType()"><option value="limit">Limit</option><option value="market">Market</option></select></label>';
+    html+='<label for="rh-qty">Quantity (shares)<input id="rh-qty" inputmode="decimal" placeholder="1" autocomplete="off"></label>';
+    html+='<label for="rh-limit">Limit price ($)<input id="rh-limit" inputmode="decimal" placeholder="required for limit" autocomplete="off"></label>';
+    html+='<label for="rh-tif">Time in force<select id="rh-tif"><option value="gfd">Good for day (gfD)</option><option value="gtc">Good till cancelled (gtc)</option></select></label>';
+    html+='</div><div class="key-controls" style="margin-top:8px"><button type="button" class="primary" id="rh-preview-btn" onclick="rhPreviewOrder()">Preview order</button><button type="button" onclick="rhClearTicket()">Clear</button><span class="key-hint" style="margin:0">Preview is a simulation (<code>review_equity_order</code>). Nothing is sent until you click approve.</span></div><div id="rh-preview-area"></div></div>';
+    html+='<div class="rh-trade-box"><h3>Cancel open equity order</h3><div class="key-controls"><input class="key-input" id="rh-cancel-id" placeholder="Order ID (from get_equity_orders / Robinhood)" style="flex:1;min-width:150px"><button type="button" onclick="rhCancelOrder()">Cancel order</button></div><p class="key-hint">Requires the AI Stock Manager switch ON and your confirmation; sent via <code>cancel_equity_order</code>.</p>';
+    html+='<h3 style="margin-top:10px">Recent trading activity</h3>'+renderTradingLog(t.recent_log||[]);
+    html+='</div></div>';
     return html;
   }
   function renderPage(){
@@ -2406,10 +2570,11 @@ pub fn render_robinhood_page(dashboard: bool) -> String {
     html+=renderAccounts(o);
     html+='<h2 class="rh-sec-title">Open equity positions</h2><p class="rh-sec-sub">Shares held in your connected accounts, marked with real-time Robinhood MCP quotes when available.</p>';
     html+=renderPositions(o);
+    html+=renderTrading();
     html+='<h2 class="rh-sec-title">What the Robinhood MCP manages — and what it does not</h2><p class="rh-sec-sub">Official Robinhood Trading MCP surface vs everything investor-mcp keeps local. Read-only tools below can be run right in this app; trading/write tools are never called here.</p>';
     html+=renderCoverage(o);
-    html+='<h2 class="rh-sec-title">Robinhood MCP tool catalog</h2><p class="rh-sec-sub">All '+tools.length+' tools returned by `tools/list`. Read-only tools have a JSON arguments box and Run button; trading/write tools are listed for transparency and refused by investor-mcp.</p>';
-    html+='<div class="rh-toolbar"><input type="search" id="rh-tool-search" placeholder="Search tools (e.g. positions, quotes, order, watchlist)…" oninput="rhFilterCatalog()" autocomplete="off"><select id="rh-tool-filter" onchange="rhFilterCatalog()"><option value="all">All tools</option><option value="read">Read-only (runnable here)</option><option value="write">Trading / write (refused here)</option></select><span class="key-hint" id="rh-tool-count" style="margin:0"></span></div>';
+    html+='<h2 class="rh-sec-title">Robinhood MCP tool catalog</h2><p class="rh-sec-sub">All '+tools.length+' tools returned by `tools/list`. Read-only tools have a JSON arguments box and Run button; equity order tools are approval-gated in the trading panel above; other write tools are listed for transparency and refused.</p>';
+    html+='<div class="rh-toolbar"><input type="search" id="rh-tool-search" placeholder="Search tools (e.g. positions, quotes, order, watchlist)…" oninput="rhFilterCatalog()" autocomplete="off"><select id="rh-tool-filter" onchange="rhFilterCatalog()"><option value="all">All tools</option><option value="read">Read-only (runnable here)</option><option value="write">Write tools (equity orders gated; others refused)</option></select><span class="key-hint" id="rh-tool-count" style="margin:0"></span></div>';
     html+='<div class="rh-catalog" id="rh-tool-catalog"></div>';
     root.innerHTML=html;
     renderCatalog();
@@ -2419,8 +2584,8 @@ pub fn render_robinhood_page(dashboard: bool) -> String {
     if(!quiet && root) root.innerHTML='<div class="rh-empty">Loading your Robinhood connection and accounts…</div>';
     var btn=document.getElementById('rh-refresh-btn'); if(btn && !quiet){ btn.disabled=true; }
     try{
-      var res=await Promise.all([getJson('/api/robinhood'), getJson('/api/robinhood/overview')]);
-      __data=res[0]; __overview=res[1];
+      var res=await Promise.all([getJson('/api/robinhood'), getJson('/api/robinhood/overview'), getJson('/api/trading/status')]);
+      __data=res[0]; __overview=res[1]; __trade=res[2];
       renderPage(); managePoll();
     }catch(e){
       if(root) root.innerHTML='<div class="banner red"><b>Could not load the Robinhood screen:</b> '+esc(e.message)+'</div>';

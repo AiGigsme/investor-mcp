@@ -105,7 +105,7 @@ fn default_robinhood_site(url: &str) -> Site {
         auth: "oauth".into(),
         client_id: String::new(),
         preset: "robinhood".into(),
-        notes: "Official Robinhood Trading MCP — sign in with Robinhood OAuth from the investor-mcp dashboard; tokens are stored owner-only on this computer. This app runs read-only tools only and never places real orders.".into(),
+        notes: "Official Robinhood Trading MCP — sign in with Robinhood OAuth from the investor-mcp dashboard; tokens are stored owner-only on this computer. Read-only tools run directly; equity review/place/cancel is approval-gated by the AI Stock Manager switches.".into(),
         tools: Vec::new(),
         tools_fetched_at: String::new(),
         added_at: String::new(),
@@ -1089,9 +1089,32 @@ pub fn call_read_only_tool(
     };
     if !meta.read_only {
         return Err(format!(
-            "`{tool}` is not marked read-only. investor-mcp never runs trading/account-changing tools — real orders go only through Robinhood's official MCP with your explicit approval."
+            "`{tool}` is not marked read-only. Use the approval-gated AI Stock Manager panel for equity orders; other trading/account-changing tools are refused."
         ));
     }
+    let mut s = Session::connect(cfg, http, &site)?;
+    s.call_tool(tool, args)
+}
+
+/// Call one of the allowlisted equity order tools on Robinhood's official
+/// Trading MCP (`review_equity_order` is a simulation; `place_equity_order`
+/// and `cancel_equity_order` are real writes). The dashboard's trading layer
+/// enforces the master switch, explicit approval and Robinhood's human approval
+/// setting before allowing placement or cancellation. Other write tools are
+/// refused here.
+pub fn call_order_tool(
+    cfg: &Config,
+    http: &HttpClient,
+    tool: &str,
+    args: &Value,
+) -> Result<String, String> {
+    if !matches!(
+        tool,
+        "review_equity_order" | "place_equity_order" | "cancel_equity_order"
+    ) {
+        return Err(format!("`{tool}` is not an enabled equity order tool"));
+    }
+    let site = ensure_robinhood(cfg)?;
     let mut s = Session::connect(cfg, http, &site)?;
     s.call_tool(tool, args)
 }
@@ -1380,9 +1403,9 @@ pub fn not_managed_view() -> Value {
             "detail": "Optional AI research and strategy proposals call your configured model providers directly; they are separate from the Robinhood MCP connection."
         },
         {
-            "area": "Placing or cancelling real orders",
-            "by": "Not managed by investor-mcp",
-            "detail": "Write/trading MCP tools are listed here but never called by this app. Any real order would go only through Robinhood's official MCP with explicit approval in your own MCP client and the Robinhood flow."
+            "area": "Autonomous or unattended trading",
+            "by": "Not done while the AI Stock Manager switch is OFF",
+            "detail": "The app never trades by itself while the AI Stock Manager switch is OFF. Equity order preview/place/cancel is available only through the approval-gated trading panel: manager ON + your explicit approval click, and while Require my approval is ON Robinhood human trade approval must also be ON so orders wait for you in the Robinhood app. Turning Require my approval OFF is a separate, explicit opt-in to autonomous operation. Options/crypto orders, watchlist/alert/scan edits and all other write MCP tools remain refused."
         },
         {
             "area": "Changing trade-approval settings",
