@@ -1,5 +1,46 @@
 # Changelog
 
+## 0.10.0 — 2026-12-28
+
+**Two new strategy tabs — Smalls (small-risk $1–$5 testing) and Mind Move (daily
+LLM/mind-map idea for the 24-hour cycle)** — plus both slates wired into the AI Stock
+Manager, shadow performance, CLI, MCP and docs.
+
+- **Smalls** (`/smalls`, CLI `investor-mcp smalls`, MCP `smalls_playbook`, source
+  `src/smalls.rs`): scans liquid **$1.00–$5.00 US common stocks** (curated list +
+  Robinhood movers + StockTwits trending; 20-day average dollar volume >= $1M, average
+  daily range >= 2.5%) with `DIP_BUY` / `BREAKOUT_POP` / `RANGE_SCALP` entries and the
+  other strategies' play schema. Whole-share size is capped at **max $50 risk at the
+  stop and max $100 position value per play**; up to 5 plays; **24-hour cycle** (enter
+  on the session date, exit any remainder by 15:50 ET on `exit_by` = next trading
+  session). Own-setup replay + Trade Intelligence review, ledger + shadow performance.
+- **Mind Move** (`/mind-move`, CLI `investor-mcp mind-move`, MCP `mind_move_playbook`,
+  source `src/mind_move.rs`): asks all configured AI providers (Muse 1.1, xAI,
+  Perplexity, OpenCode Go) for 1–3 liquid US picks grounded in the trading knowledge
+  map, account size and price cap. If no AI key answers or the picks are unusable, the
+  local mind map (`find_ideas`: rules + own-history replay) fills in, with a short
+  liquid-ticker fallback so the daily cycle still has an idea to review. Picks are
+  built from live public data (buy-limit entry, stop 1.5 ATR, targets 1.5R/2.5R,
+  15:50 ET hard exit, default next-session 24-hour cycle) and reviewed with the new
+  `orchestrator::review_single_play`; unlike other slates, ADJUST/NO_GO picks stay
+  visible for reading, while the AI Stock Manager only acts on **GO**.
+- **Manager + dashboard integration**: `trading::manager_candidates` now scans
+  `smalls` and `mind_move` saved slates alongside `daily_mover` and `ride_sell`, using
+  each play's `account_fit.suggested_shares` (so Smalls stays tiny) and `mind.verdict
+  == GO`. New dashboard routes `/smalls`, `/mind-move`, `/api/smalls`,
+  `/api/mind-move`; `/refresh` regenerates all five slates; top nav gains **Smalls**
+  and **Mind Move** tabs; Strategy Summary covers 6 strategies.
+- **Tests**: 125 unit + 37 integration (161 total). New `smalls_cli_slate_risk_caps_schema_and_ledger`
+  and `mind_move_falls_back_to_mind_map_and_uses_ai_picks_when_available`, plus
+  `manager_candidates_reads_smalls_and_mind_move_go_plays`, Smalls own-setup mind
+  review and small-account price-cap coverage, `smalls_size_caps_risk_and_position`,
+  `parse_picks_accepts_json_and_clamps_hold`, dashboard tab/API/refresh checks and
+  MCP tool coverage (37 tools). Fake server adds $1–$5 fixture symbols and a
+  `task=mind_move` model response.
+- **Live note**: no real orders were placed; dashboard AI Stock Manager switches were
+  left as the user set them (approval still required; Robinhood human trade approval
+  still OFF at last read-only check).
+
 ## 0.9.2 — 2026-12-28
 
 - **Fixed "Manager check: undefined …" message** after clicking **Run manager check

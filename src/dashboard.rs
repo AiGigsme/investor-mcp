@@ -773,6 +773,38 @@ pub fn serve_dashboard(
                         ),
                     }
                 }
+                ("GET", "/smalls") => {
+                    match strategy_page_html(cfg, http, strategies::SMALLS, now_unix()) {
+                        Ok(html) => {
+                            respond(&mut stream, 200, "OK", "text/html; charset=utf-8", &html)
+                        }
+                        Err(e) => respond(
+                            &mut stream,
+                            503,
+                            "Service Unavailable",
+                            "text/plain; charset=utf-8",
+                            &format!(
+                                "Smalls is temporarily unavailable: {e}\n\nCheck connectivity and reload this page."
+                            ),
+                        ),
+                    }
+                }
+                ("GET", "/mind-move") => {
+                    match strategy_page_html(cfg, http, strategies::MIND_MOVE, now_unix()) {
+                        Ok(html) => {
+                            respond(&mut stream, 200, "OK", "text/html; charset=utf-8", &html)
+                        }
+                        Err(e) => respond(
+                            &mut stream,
+                            503,
+                            "Service Unavailable",
+                            "text/plain; charset=utf-8",
+                            &format!(
+                                "Mind Move is temporarily unavailable: {e}\n\nCheck connectivity and reload this page."
+                            ),
+                        ),
+                    }
+                }
                 ("GET", "/intelligence") => {
                     let html = crate::intelligence_html::render(&crate::knowledge::load(cfg), true);
                     respond(&mut stream, 200, "OK", "text/html; charset=utf-8", &html)
@@ -874,6 +906,30 @@ pub fn serve_dashboard(
                         ),
                     }
                 }
+                ("GET", "/api/smalls") => {
+                    match strategy_bundle_json(cfg, http, strategies::SMALLS, now_unix()) {
+                        Ok(v) => respond(&mut stream, 200, "OK", "application/json", &v.to_string()),
+                        Err(e) => respond(
+                            &mut stream,
+                            503,
+                            "Service Unavailable",
+                            "application/json",
+                            &json!({"ok": false, "error": e}).to_string(),
+                        ),
+                    }
+                }
+                ("GET", "/api/mind-move") => {
+                    match strategy_bundle_json(cfg, http, strategies::MIND_MOVE, now_unix()) {
+                        Ok(v) => respond(&mut stream, 200, "OK", "application/json", &v.to_string()),
+                        Err(e) => respond(
+                            &mut stream,
+                            503,
+                            "Service Unavailable",
+                            "application/json",
+                            &json!({"ok": false, "error": e}).to_string(),
+                        ),
+                    }
+                }
                 ("POST", "/refresh") => {
                     let now = now_unix();
                     match strategies::load_or_generate(
@@ -911,6 +967,32 @@ pub fn serve_dashboard(
                                     0
                                 }
                             };
+                            let sm_plays = match strategies::load_or_generate(
+                                cfg,
+                                http,
+                                strategies::SMALLS,
+                                true,
+                                now,
+                            ) {
+                                Ok(b) => b.slate["plays"].as_array().map(|a| a.len()).unwrap_or(0),
+                                Err(e) => {
+                                    errors.push(format!("smalls: {e}"));
+                                    0
+                                }
+                            };
+                            let mm_plays = match strategies::load_or_generate(
+                                cfg,
+                                http,
+                                strategies::MIND_MOVE,
+                                true,
+                                now,
+                            ) {
+                                Ok(b) => b.slate["plays"].as_array().map(|a| a.len()).unwrap_or(0),
+                                Err(e) => {
+                                    errors.push(format!("mind_move: {e}"));
+                                    0
+                                }
+                            };
                             let body = json!({
                                 "ok": true,
                                 "session_date": b7.session_date,
@@ -920,6 +1002,8 @@ pub fn serve_dashboard(
                                     "seven_plays": b7.slate["plays"].as_array().map(|a| a.len()).unwrap_or(0),
                                     "daily_mover": dm_plays,
                                     "ride_sell": rs_plays,
+                                    "smalls": sm_plays,
+                                    "mind_move": mm_plays,
                                 },
                                 "errors": errors,
                             });

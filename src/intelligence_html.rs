@@ -90,11 +90,11 @@ pub fn render(map: &KnowledgeMap, dashboard: bool) -> String {
 <div class="ti-legend"><span class="p"><i></i>Passed</span><span class="f"><i></i>Failed</span><span><i></i>Not checked yet</span><span class="g"><i></i>Guidance, not scored</span></div>
 <div id="ti-canvas"></div></section>
 <div class="ti-sheet" id="ti-sheet" role="dialog" aria-label="Details" hidden></div>
-<footer class="foot"><div>Research, not advice. Past bars do not predict the next one, and a stop can fill below its price. This app never places orders.</div></footer>
+<footer class="foot"><div>Research, not advice. Past bars do not predict the next one, and a stop can fill below its price. Equity orders are possible only through the approval-gated AI Stock Manager panel (manager ON + your approval; Robinhood human approval must also be ON while Require my approval is ON).</div></footer>
 </div><script type="application/json" id="ti-data">{data}</script><script>{PAGE_JS}</script></body></html>"#,
         forms = if dashboard { FORMS } else { "" },
         auto_banner = if dashboard {
-            "<div class=\"banner green\"><b>Wired into every slate:</b> 7 Plays, Daily Mover and Ride &amp; Sell are automatically checked with these rules, their own price history and — when keys are set — Perplexity news plus blind Muse/Grok second opinions before a play is shown; NO_GO candidates are dropped and replaced. Use this page for manual checks and custom idea scans.</div>"
+            "<div class=\"banner green\"><b>Wired into every slate:</b> 7 Plays, Daily Mover, Ride &amp; Sell, Smalls and Mind Move are automatically checked with these rules, their own price history and — when keys are set — Perplexity news plus blind Muse/Grok second opinions before a play is shown (Mind Move keeps ADJUST/NO_GO picks visible for reading, but the AI Stock Manager only acts on GO). Use this page for manual checks and custom idea scans.</div>"
         } else {
             ""
         },

@@ -339,6 +339,272 @@ fn ride_sell_cli_slate_schema_exit_rule_and_ledger() {
     assert!(out.contains("15:40 ET"));
 }
 
+// ---------- Smalls ----------
+
+#[test]
+fn smalls_cli_slate_risk_caps_schema_and_ledger() {
+    let fake = FakeServer::start(market_router());
+    let dir = tempdir().unwrap();
+    let env = fake.env(dir.path());
+
+    let v = run_json(&["smalls", "--json"], &env, None);
+    assert_eq!(v["strategy_id"], "smalls");
+    assert_eq!(v["strategy_name"], "Smalls");
+    assert_eq!(v["generated_now"], true);
+    let session_date = s(&v, "session_date");
+    let sl = &v["slate"];
+    assert_eq!(sl["strategy_id"], "smalls");
+    assert_eq!(sl["exit_policy"]["hard_time_stop_et"], "15:50");
+    assert_eq!(sl["exit_policy"]["max_risk_usd_per_play"], 50.0);
+    assert_eq!(sl["exit_policy"]["max_position_usd_per_play"], 100.0);
+    assert_eq!(sl["universe"]["account"]["max_risk_usd"], 50.0);
+    assert_eq!(sl["universe"]["account"]["max_position_usd"], 100.0);
+    assert_eq!(sl["universe"]["criteria"]["min_price"], 1.0);
+    assert_eq!(sl["universe"]["criteria"]["max_price"], 5.0);
+    let plays = sl["plays"].as_array().expect("plays");
+    assert!(!plays.is_empty(), "expected Smalls plays from fixtures");
+    assert!(plays.len() <= 5);
+    let mut seen = HashSet::new();
+    for (i, p) in plays.iter().enumerate() {
+        let sym = s(p, "symbol");
+        assert!(seen.insert(sym.to_string()), "duplicate symbol {sym}");
+        assert_eq!(p["rank"], (i + 1) as u64);
+        assert_eq!(s(p, "id"), format!("{session_date}-{:02}", i + 1));
+        assert_eq!(s(p, "asset_type"), "STOCK");
+        assert_eq!(s(p, "direction"), "LONG");
+        let style = s(p, "style");
+        assert!(
+            ["DIP_BUY", "BREAKOUT_POP", "RANGE_SCALP"].contains(&style),
+            "unexpected style {style}"
+        );
+        let price = p["snapshot"]["price"].as_f64().unwrap();
+        assert!(
+            (1.0..=5.0).contains(&price),
+            "smalls must be $1–$5: {sym} ${price}"
+        );
+        let entry = &p["entry"];
+        let low = entry["low"].as_f64().unwrap();
+        let high = entry["high"].as_f64().unwrap();
+        let reference = entry["reference"].as_f64().unwrap();
+        let stop = p["stop"].as_f64().unwrap();
+        let t1 = p["target_1"].as_f64().unwrap();
+        let t2 = p["target_2"].as_f64().unwrap();
+        assert!(low > 0.0 && low < high, "{sym}: {low}/{high}");
+        assert!(stop < low, "{sym}: stop {stop} vs low {low}");
+        assert!(reference > stop);
+        assert!(t1 > reference && t2 > t1, "{sym}: targets {t1}/{t2}");
+        assert!(p["reward_risk_t1"].as_f64().unwrap() > 1.0);
+        // Hard caps: <= $50 risk at the stop, <= $100 position value.
+        let sizing = &p["sizing_example"];
+        let shares = sizing["shares"].as_f64().unwrap();
+        assert!(shares >= 1.0 && shares.fract() == 0.0, "{sym}: {shares}");
+        assert!(
+            sizing["risk_dollars"].as_f64().unwrap() <= 50.5,
+            "{sym}: {}",
+            sizing["risk_dollars"]
+        );
+        assert!(
+            sizing["position_value"].as_f64().unwrap() <= 100.5,
+            "{sym}: {}",
+            sizing["position_value"]
+        );
+        assert_eq!(sizing["risk_cap_usd"], 50.0);
+        assert_eq!(sizing["position_cap_usd"], 100.0);
+        assert_eq!(p["account_fit"]["suggested_shares"], sizing["shares"]);
+        assert!(
+            p["account_fit"]["position_pct_of_account"]
+                .as_f64()
+                .unwrap()
+                <= 25.0
+        );
+        // 24-hour cycle: next session exit by 15:50 ET.
+        let exit_by = s(p, "exit_by");
+        assert!(
+            exit_by > session_date,
+            "{sym}: exit {exit_by} vs {session_date}"
+        );
+        assert!(exit_by == investor_mcp::util::next_trading_session(session_date).unwrap());
+        assert_eq!(p["horizon_days"], 2);
+        assert!(s(p, "hard_time_stop").contains("15:50 ET"));
+        assert!(s(p, "hard_time_stop").contains("24-hour"));
+        assert!(p["management"].as_array().unwrap().len() >= 3);
+        assert!(
+            p["smalls_metrics"]["avg_dollar_volume_20d"]
+                .as_f64()
+                .unwrap()
+                >= 1_000_000.0
+        );
+        assert!(!s(p, "thesis").is_empty());
+        assert!(s(p, "paper_hint").contains("smalls"));
+    }
+
+    // Files, ledger, shadow summary and reuse.
+    let json_path = s(&v["paths"], "json");
+    let html_path = s(&v["paths"], "html");
+    assert!(Path::new(json_path).exists());
+    assert!(Path::new(html_path).exists());
+    assert!(json_path.contains("strategies/smalls"));
+    let html = std::fs::read_to_string(html_path).unwrap();
+    assert!(html.contains("SMALLS"));
+    assert!(html.contains("Shadow performance"));
+    let ledger = Path::new(json_path).with_file_name("ledger.jsonl");
+    let ltext = std::fs::read_to_string(&ledger).expect("smalls ledger");
+    assert_eq!(
+        ltext.lines().filter(|l| !l.trim().is_empty()).count(),
+        plays.len()
+    );
+    let sum = run_json(&["summary", "--json"], &env, None);
+    let sm_st = sum["strategies"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == "smalls")
+        .unwrap();
+    assert!(sm_st["metrics"]["plays_tracked"].as_i64().unwrap() >= plays.len() as i64);
+
+    let v2 = run_json(&["smalls", "--json"], &env, None);
+    assert_eq!(v2["generated_now"], false);
+    let (code, out, err) = run_bin(&["smalls"], &env, None);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("SMALLS"));
+}
+
+// ---------- Mind Move ----------
+
+#[test]
+fn mind_move_falls_back_to_mind_map_and_uses_ai_picks_when_available() {
+    // 1) No AI keys: the local knowledge-map mind fills the daily cycle.
+    let fake = FakeServer::start(market_router());
+    let dir = tempdir().unwrap();
+    let env = fake.env(dir.path());
+    let v = run_json(&["mind-move", "--json"], &env, None);
+    assert_eq!(v["strategy_id"], "mind_move");
+    assert_eq!(v["strategy_name"], "Mind Move");
+    assert_eq!(v["generated_now"], true);
+    let session_date = s(&v, "session_date");
+    let sl = &v["slate"];
+    assert_eq!(sl["strategy_id"], "mind_move");
+    assert!(s(sl, "title").contains("Mind Move"));
+    assert_eq!(sl["exit_policy"]["hard_time_stop_et"], "15:50");
+    assert_eq!(sl["mind"]["fallback_used"], true);
+    assert_eq!(sl["mind"]["providers_ok"], 0);
+    assert!(
+        sl["mind"]["summary"].as_str().unwrap().contains("mind map"),
+        "mind: {}\nplays: {}",
+        sl["mind"],
+        sl["plays"]
+    );
+    let plays = sl["plays"].as_array().expect("plays");
+    assert!(
+        !plays.is_empty(),
+        "mind-map fallback should produce ideas: {sl:#}"
+    );
+    assert!(plays.len() <= 3);
+    let max_price = sl["universe"]["account"]["max_share_price"]
+        .as_f64()
+        .unwrap();
+    let mut seen = HashSet::new();
+    for (i, p) in plays.iter().enumerate() {
+        let sym = s(p, "symbol");
+        assert!(seen.insert(sym.to_string()), "duplicate {sym}");
+        assert_eq!(p["rank"], (i + 1) as u64);
+        assert_eq!(s(p, "id"), format!("{session_date}-{:02}", i + 1));
+        assert_eq!(s(p, "direction"), "LONG");
+        assert_eq!(s(&p["entry"], "type"), "BUY_LIMIT");
+        assert_eq!(s(&p["pick"], "source"), "mind_fallback");
+        assert_eq!(s(&p["pick"], "provider"), "mind-map");
+        assert!(!s(&p["pick"], "why").is_empty());
+        assert!(p["snapshot"]["price"].as_f64().unwrap() <= max_price);
+        let entry = &p["entry"];
+        assert!(entry["low"].as_f64().unwrap() < entry["high"].as_f64().unwrap());
+        assert!(p["stop"].as_f64().unwrap() < entry["low"].as_f64().unwrap());
+        assert!(p["target_1"].as_f64().unwrap() > entry["reference"].as_f64().unwrap());
+        assert!(p["target_2"].as_f64().unwrap() > p["target_1"].as_f64().unwrap());
+        assert_eq!(
+            p["sizing_example"]["shares"],
+            p["account_fit"]["suggested_shares"]
+        );
+        // Mind review is off in the base fixture env: visible, never GO.
+        assert_eq!(s(&p["mind"], "verdict"), "ADJUST");
+        assert_eq!(s(p, "grade"), "C");
+        assert!(s(p, "hard_time_stop").contains("15:50 ET"));
+        assert!(s(p, "paper_hint").contains("mind-move"));
+        let exit_by = s(p, "exit_by");
+        assert!(exit_by >= session_date);
+    }
+    let json_path = s(&v["paths"], "json");
+    let html_path = s(&v["paths"], "html");
+    assert!(Path::new(json_path).exists());
+    assert!(Path::new(html_path).exists());
+    assert!(json_path.contains("strategies/mind_move"));
+    let html = std::fs::read_to_string(html_path).unwrap();
+    assert!(html.contains("MIND MOVE"));
+    assert!(html.contains("Shadow performance"));
+    let ledger = Path::new(json_path).with_file_name("ledger.jsonl");
+    let ltext = std::fs::read_to_string(&ledger).expect("mind move ledger");
+    assert_eq!(
+        ltext.lines().filter(|l| !l.trim().is_empty()).count(),
+        plays.len()
+    );
+    let (code, out, err) = run_bin(&["mind-move"], &env, None);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("MIND MOVE"));
+    // Saved slate is reused without paying again.
+    let v2 = run_json(&["mind-move", "--json"], &env, None);
+    assert_eq!(v2["generated_now"], false);
+
+    // 2) With model keys: configured providers pick the stocks; mind review
+    // (rules + own-history replay, AI check off) grades each pick.
+    let fake2 = FakeServer::start(market_router());
+    let dir2 = tempdir().unwrap();
+    let mut env2 = common::model_env(&fake2, dir2.path());
+    env2.retain(|(k, _)| k != "INVESTOR_TRADE_MIND" && k != "INVESTOR_TRADE_MIND_AI");
+    env2.push(("INVESTOR_TRADE_MIND".into(), "on".into()));
+    env2.push(("INVESTOR_TRADE_MIND_AI".into(), "0".into()));
+    let v = run_json(&["mind-move", "--json", "--refresh"], &env2, None);
+    let sl = &v["slate"];
+    assert_eq!(sl["mind"]["fallback_used"], false);
+    assert!(sl["mind"]["providers_ok"].as_u64().unwrap() >= 1);
+    let providers = sl["mind"]["providers"].as_array().unwrap();
+    assert!(providers
+        .iter()
+        .any(|p| p["ok"] == true && !p["picks"].as_array().unwrap().is_empty()));
+    let plays = sl["plays"].as_array().unwrap();
+    let symbols: Vec<&str> = plays.iter().map(|p| s(p, "symbol")).collect();
+    assert!(
+        symbols.contains(&"F") && symbols.contains(&"SOFI"),
+        "{symbols:?}"
+    );
+    for p in plays {
+        assert_eq!(s(&p["pick"], "source"), "ai");
+        assert!(!s(&p["pick"], "provider").is_empty());
+        assert!(s(&p["pick"], "why").contains("fixture AI pick"));
+        let verdict = s(&p["mind"], "verdict");
+        assert!(["GO", "ADJUST", "NO_GO"].contains(&verdict), "{verdict}");
+        assert!(["A", "B", "C"].contains(&s(p, "grade")));
+        assert!(p["mind"]["checks"].is_array());
+        assert!(p["mind"]["evidence_text"].is_string());
+    }
+    assert!(sl["mind"]["summary"].as_str().unwrap().contains("AI model"));
+    // No fake secrets ever appear in the slate or the error list.
+    let text = serde_json::to_string(&v).unwrap();
+    for secret in [
+        "sk-test-xai-secret-0001",
+        "pplx-test-secret-0002",
+        "muse-test-secret-0003",
+    ] {
+        assert!(!text.contains(secret), "secret leaked: {secret}");
+    }
+    let sum = run_json(&["summary", "--json"], &env2, None);
+    let mm_st = sum["strategies"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == "mind_move")
+        .unwrap();
+    assert!(mm_st["metrics"]["plays_tracked"].as_i64().unwrap() >= plays.len() as i64);
+}
+
 // ---------- Summary & shadow performance ----------
 
 fn write_seeded_past_slates(home: &Path) {
@@ -473,15 +739,26 @@ fn summary_tracks_every_play_shadow_even_if_not_taken_and_dedupes() {
     let sum = run_json(&["summary", "--json"], &env, None);
     assert_eq!(sum["as_of_date"].as_str().unwrap().len(), 10);
     let strategies = sum["strategies"].as_array().unwrap();
-    assert_eq!(strategies.len(), 4);
+    assert_eq!(strategies.len(), 6);
     let ids: Vec<&str> = strategies.iter().map(|x| s(x, "id")).collect();
     assert_eq!(
         ids,
-        vec!["seven_plays", "daily_mover", "ride_sell", "orchestrator"]
+        vec![
+            "seven_plays",
+            "daily_mover",
+            "ride_sell",
+            "smalls",
+            "mind_move",
+            "orchestrator"
+        ]
     );
     for st in strategies {
-        // Trade Intelligence only records ideas the user asks for.
-        let at_least = i64::from(s(st, "id") != "orchestrator");
+        // Trade Intelligence only records ideas the user asks for, and the
+        // two new tabs only record once their slate has been generated.
+        let at_least = i64::from(matches!(
+            s(st, "id"),
+            "seven_plays" | "daily_mover" | "ride_sell"
+        ));
         assert!(st["metrics"]["plays_tracked"].as_i64().unwrap() >= at_least);
         assert!(st["current_slate"].is_object());
         assert!(!s(st, "description").is_empty());
@@ -585,6 +862,8 @@ fn mcp_strategy_tools_generate_and_summarize() {
         call(5, "ride_sell_playbook", json!({})),
         call(6, "strategy_summary", json!({})),
         call(7, "daily_mover_playbook", json!({"refresh": "not-a-bool"})),
+        call(8, "smalls_playbook", json!({})),
+        call(9, "mind_move_playbook", json!({})),
     ];
     let stdout = lines.join("\n") + "\n";
     let (code, out, err) = run_bin(&["serve", "--quiet"], &env, Some(&stdout));
@@ -604,11 +883,13 @@ fn mcp_strategy_tools_generate_and_summarize() {
     for n in [
         "daily_mover_playbook",
         "ride_sell_playbook",
+        "smalls_playbook",
+        "mind_move_playbook",
         "strategy_summary",
     ] {
         assert!(names.contains(&n), "missing MCP tool {n}");
     }
-    assert_eq!(names.len(), 35);
+    assert_eq!(names.len(), 37);
 
     let dm = &by_id[&3]["result"]["structuredContent"];
     assert_eq!(by_id[&3]["result"]["isError"], false);
@@ -634,7 +915,7 @@ fn mcp_strategy_tools_generate_and_summarize() {
 
     let sum = &by_id[&6]["result"]["structuredContent"];
     assert_eq!(by_id[&6]["result"]["isError"], false);
-    assert_eq!(sum["strategies"].as_array().unwrap().len(), 4);
+    assert_eq!(sum["strategies"].as_array().unwrap().len(), 6);
     assert!(sum["overall"]["plays_tracked"].as_i64().unwrap() >= 2);
     assert!(sum["summary_html"]
         .as_str()
@@ -643,6 +924,15 @@ fn mcp_strategy_tools_generate_and_summarize() {
     assert!(Path::new(sum["summary_html"].as_str().unwrap()).exists());
 
     assert_eq!(by_id[&7]["result"]["isError"], true);
+    let sm = &by_id[&8]["result"]["structuredContent"];
+    assert_eq!(by_id[&8]["result"]["isError"], false);
+    assert_eq!(sm["strategy_id"], "smalls");
+    assert!(!sm["slate"]["plays"].as_array().unwrap().is_empty());
+    let mm = &by_id[&9]["result"]["structuredContent"];
+    assert_eq!(by_id[&9]["result"]["isError"], false);
+    assert_eq!(mm["strategy_id"], "mind_move");
+    assert!(!mm["slate"]["plays"].as_array().unwrap().is_empty());
+    assert_eq!(mm["slate"]["mind"]["fallback_used"], true);
     let _ = lines;
 }
 
@@ -685,6 +975,8 @@ fn dashboard_strategy_pages_nav_and_apis() {
     assert_eq!(body.matches("data-play=").count(), 7);
     assert!(body.contains("href=\"/daily-mover\""));
     assert!(body.contains("href=\"/ride-sell\""));
+    assert!(body.contains("href=\"/smalls\""));
+    assert!(body.contains("href=\"/mind-move\""));
     assert!(body.contains("href=\"/summary\""));
     assert!(body.contains("Shadow performance"));
     assert!(body.contains("nav-active") || body.contains("class=\"active\""));
@@ -707,6 +999,20 @@ fn dashboard_strategy_pages_nav_and_apis() {
     assert!(body.contains("class=\"active\">Ride &amp; Sell"));
     assert!(body.contains("data-play="));
 
+    // Smalls page.
+    let (status, _, body) = http_req(&addr, "GET", "/smalls");
+    assert_eq!(status, 200);
+    assert!(body.contains("Smalls") && body.contains("$50") && body.contains("$100"));
+    assert!(body.contains("class=\"active\">Smalls"));
+    assert!(body.contains("data-play="));
+
+    // Mind Move page.
+    let (status, _, body) = http_req(&addr, "GET", "/mind-move");
+    assert_eq!(status, 200);
+    assert!(body.contains("Mind") && body.contains("Move"));
+    assert!(body.contains("class=\"active\">Mind Move"));
+    assert!(body.contains("data-play="));
+
     // Strategy summary page.
     let (status, _, body) = http_req(&addr, "GET", "/summary");
     assert_eq!(status, 200);
@@ -714,6 +1020,8 @@ fn dashboard_strategy_pages_nav_and_apis() {
     assert!(body.contains("All strategies combined"));
     assert!(body.contains("Daily Mover"));
     assert!(body.contains("Ride &amp; Sell"));
+    assert!(body.contains("Smalls"));
+    assert!(body.contains("Mind Move"));
     assert!(body.contains("7 Plays"));
     assert!(body.contains("href=\"/daily-mover\""));
     assert!(body.contains("class=\"active\">Strategy Summary"));
@@ -736,13 +1044,29 @@ fn dashboard_strategy_pages_nav_and_apis() {
     assert_eq!(v["strategy_id"], "ride_sell");
     assert!(!v["slate"]["plays"].as_array().unwrap().is_empty());
 
+    let (status, _, body) = http_req(&addr, "GET", "/api/smalls");
+    assert_eq!(status, 200);
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["ok"], true);
+    assert_eq!(v["strategy_id"], "smalls");
+    assert!(!v["slate"]["plays"].as_array().unwrap().is_empty());
+    assert!(v["performance"]["metrics"].is_object());
+
+    let (status, _, body) = http_req(&addr, "GET", "/api/mind-move");
+    assert_eq!(status, 200);
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["ok"], true);
+    assert_eq!(v["strategy_id"], "mind_move");
+    assert!(!v["slate"]["plays"].as_array().unwrap().is_empty());
+    assert_eq!(v["slate"]["mind"]["fallback_used"], true);
+
     let (status, _, body) = http_req(&addr, "GET", "/api/summary");
     assert_eq!(status, 200);
     let v: Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(v["strategies"].as_array().unwrap().len(), 4);
+    assert_eq!(v["strategies"].as_array().unwrap().len(), 6);
     assert!(v["overall"]["plays_tracked"].as_i64().unwrap() >= 2);
 
-    // POST /refresh regenerates all three strategies.
+    // POST /refresh regenerates all five strategies.
     let (status, _, body) = http_req(&addr, "POST", "/refresh");
     assert_eq!(status, 200, "refresh body: {body}");
     let v: Value = serde_json::from_str(&body).unwrap();
@@ -750,6 +1074,8 @@ fn dashboard_strategy_pages_nav_and_apis() {
     assert_eq!(v["plays"], 7);
     assert!(v["strategies"]["daily_mover"].as_i64().unwrap() >= 1);
     assert!(v["strategies"]["ride_sell"].as_i64().unwrap() >= 1);
+    assert!(v["strategies"]["smalls"].as_i64().unwrap() >= 1);
+    assert!(v["strategies"]["mind_move"].as_i64().unwrap() >= 1);
 
     // Unknown route still 404.
     let (status, _, _) = http_req(&addr, "GET", "/nope");

@@ -49,7 +49,7 @@ any day, and better than luck; B = the first two; C = the rest. Each play carrie
 `account_fit`; `mind.rejected` on the slate lists every rejection with its reason.
 - Account size is read (read-only) from the signed-in agentic Robinhood MCP account,
   falling back to the $10,000 example; override with `INVESTOR_ACCOUNT_SIZE`.
-- Position size: whole shares inside both 1% risk and 25% of the account. All three slates skip
+- Position size: whole shares inside both 1% risk and 25% of the account (except Smalls, which uses its own tiny $50 risk / $100 position caps). All slates skip
   shares priced above `account x 25% / 5`. Judge moves in percent: a $1 move is 18% of a
   $5.50 stock and 0.1% of an $800 one, so a low share price is not an advantage by itself.
 - Switches: `INVESTOR_TRADE_MIND=off` disables automatic review; `INVESTOR_TRADE_MIND_AI=0`
@@ -59,9 +59,9 @@ any day, and better than luck; B = the first two; C = the rest. Each play carrie
   Trade Intelligence dashboard page `/intelligence`, and MCP `trade_check` / `trade_ideas`
   / `trading_knowledge`.
 
-## More daily strategies: Daily Mover, Ride & Sell, and the Strategy Summary
-Three strategies share one play schema (conditional entry, stop, target 1/2, 1%-risk
-size, management plan, hard exit) and one shadow-performance ledger:
+## More daily strategies: Daily Mover, Ride & Sell, Smalls, Mind Move, and the Strategy Summary
+All strategies share one play schema (conditional entry, stop, target 1/2, sizing
+example, management plan, hard exit) and one shadow-performance ledger:
 - **Daily Mover** (`investor-mcp daily-mover`, MCP `daily_mover_playbook`, dashboard `/daily-mover`):
   up to 7 **common stocks** with repeated $1–4+ daily dollar swings (20-day average
   range >= $1, at least 7 of 20 days ranging $1+, >= $20M daily dollar volume, price
@@ -78,6 +78,21 @@ size, management plan, hard exit) and one shadow-performance ledger:
   earnings day for after-close (AMC) reports on a trading day, the previous weekday for
   before-open (BMO) or unknown times. Never hold through the announcement as part of the
   plan. Earnings dates/times are estimates that companies can move; verify with IR.
+- **Smalls** (`investor-mcp smalls`, MCP `smalls_playbook`, dashboard `/smalls`):
+  small-risk testing sandbox on liquid **$1.00–$5.00 US common stocks** (20-day average
+  dollar volume >= $1M, average daily range >= 2.5%), up to 5 plays using DIP_BUY
+  (RSI 25–45), BREAKOUT_POP (pressing the 20-day high with volume) or RANGE_SCALP
+  (lower-band buy). Whole shares are capped at **$50 max risk at the stop and $100 max
+  position per play**; **24-hour cycle**: enter in the ET window, sell 50% at target 1,
+  exit any remainder by **15:50 ET on `exit_by`** (next trading session).
+- **Mind Move** (`investor-mcp mind-move`, MCP `mind_move_playbook`, dashboard `/mind-move`):
+  one to three daily ideas for the 24-hour cycle. Configured AI providers are asked to
+  pick candidates grounded in the trading knowledge map, account size and price cap;
+  if no key answers or picks are unusable, the local mind map (`find_ideas`, rules +
+  own-history replay) or a short liquid-ticker fallback keeps the daily cycle alive.
+  Picks are built from live public data (buy-limit entry, stop 1.5 ATR, targets
+  1.5R/2.5R, 15:50 ET exit) and judged by Trade Intelligence. ADJUST/NO_GO picks stay
+  visible for reading; the AI Stock Manager only acts on **GO**.
 - **Strategy Summary / shadow performance** (`investor-mcp summary`, MCP `strategy_summary`,
   dashboard `/summary`): every generated play for every strategy is appended to a local
   ledger (`strategies/<id>/ledger.jsonl`, deduplicated by session_date + play id) whether
@@ -87,8 +102,8 @@ size, management plan, hard exit) and one shadow-performance ledger:
   no-entry, entered, open and closed counts, trigger rate, win rate, avg/total R, profit
   factor, best/worst R and hypothetical account P&L at 1% risk per play. This is
   hypothetical simulation of the plans, not your fills and not investment advice.
-- Dashboard pages: `/` (7 Plays), `/daily-mover`, `/ride-sell`, `/summary`, with nav
-  links and a shadow-performance panel on each strategy page.
+- Dashboard pages: `/` (7 Plays), `/daily-mover`, `/ride-sell`, `/smalls`, `/mind-move`,
+  `/summary`, with nav links and a shadow-performance panel on each strategy page.
 
 ## Dashboard status dots
 Strategy-page header buttons show colored dots: green = all live/connected, yellow =
@@ -471,15 +486,16 @@ changes, money movement/tax documents, public data feeds). It is backed by
 1. Research with investor-mcp tools (`stock_analysis`, `stocktwits_sentiment`,
    `catalyst_scan`, `backtest`, `risk_analysis`, `position_size`).
 2. Paper trade and review the simulated portfolio (`paper_buy`, `paper_portfolio`).
-3. If you decide to act, ask the official Robinhood Trading MCP for a preview/quote
-   and approve the order yourself in the Robinhood flow.
+3. If you decide to act, use the approval-gated AI Stock Manager on `/robinhood`
+   (AI Stock Manager switch ON + Require my approval ON + Robinhood human trade
+   approval ON) or preview/approve an order yourself in the Robinhood flow.
 4. Remember: public data can be delayed, stale or briefly unavailable; paper fills are
    simulations and do not guarantee real fills. Nothing here is investment advice.
 "#;
 
-pub const STRATEGIES: &str = r#"# Daily Mover, Ride & Sell and the Strategy Summary
+pub const STRATEGIES: &str = r#"# Daily Mover, Ride & Sell, Smalls, Mind Move and the Strategy Summary
 
-All three strategies (7 Plays, Daily Mover, Ride & Sell) share the same play schema:
+All strategies (7 Plays, Daily Mover, Ride & Sell, Smalls, Mind Move) share the same play schema:
 id, symbol, asset_type, direction, style, slot (morning/midday/afternoon ET window),
 conviction 0–100 and grade, thesis, conditional entry rule (buy-limit zone or
 stop-breakout trigger), stop with % from entry, target 1 (sell 50%) and target 2
@@ -529,10 +545,38 @@ size when available (else $10,000); set `INVESTOR_ACCOUNT_SIZE` to override.
   `timing_label`, `verified`, `days_to_earnings`, `sell_by_session`, `safe_exit_et`,
   `quarter`, `year`, source and note.
 
+## Smalls ($1–$5 small-risk test plays, 24-hour cycle)
+- CLI: `investor-mcp smalls [--refresh] [--json] [--open]`
+- MCP: `smalls_playbook` (optional `refresh`)
+- Dashboard: `/smalls`
+- Universe: liquid US common stocks priced **$1.00–$5.00** (curated `SMALLS_UNIVERSE`
+  plus Robinhood movers and StockTwits trending), 20-day average dollar volume >= $1M,
+  average daily range >= 2.5%, common stocks only.
+- Styles: `DIP_BUY` (RSI 25–45), `BREAKOUT_POP` (pressing the 20-day high with volume),
+  `RANGE_SCALP` (lower-band buy). Up to 5 plays.
+- Size caps: whole shares = min($50 / risk-per-share, $100 / entry). `sizing_example`
+  and `account_fit` both show that small share count.
+- Exit: **15:50 ET on `exit_by`** (next trading session, `horizon_days` = 2) — one
+  overnight, about 24 hours. Sell 50% at target 1 and move the stop to breakeven.
+
+## Mind Move (daily LLM/mind-map idea, 24-hour cycle)
+- CLI: `investor-mcp mind-move [--refresh] [--json] [--open]`
+- MCP: `mind_move_playbook` (optional `refresh`)
+- Dashboard: `/mind-move`
+- Pick source: configured AI providers (Muse 1.1, xAI, Perplexity, OpenCode Go) are
+  asked for 1–3 picks in strict JSON grounded in the knowledge map, account size and
+  price cap. If no key answers or picks are unusable, `orchestrator::find_ideas`
+  (rules + own-history replay) fills in, then a short liquid-ticker fallback.
+- Review: every pick is built from live public data (buy-limit entry, stop 1.5 ATR,
+  targets 1.5R/2.5R, hard exit 15:50 ET on `exit_by`) and judged by Trade Intelligence.
+  ADJUST/NO_GO picks remain on the page for reading; the AI Stock Manager acts only on GO.
+- Each play carries `pick` with source (ai/mind_fallback), provider, model and why.
+
 ## Shadow performance & Strategy Summary
 - CLI: `investor-mcp summary [--json] [--open]`
 - MCP: `strategy_summary`
-- Dashboard: `/summary`, plus `/api/daily-mover`, `/api/ride-sell`, `/api/summary`.
+- Dashboard: `/summary`, plus `/api/daily-mover`, `/api/ride-sell`, `/api/smalls`,
+  `/api/mind-move`, `/api/summary`.
 - Every generated slate records each play (append-only, deduplicated by
   `session_date|play_id`) to `$INVESTOR_MCP_HOME/strategies/<id>/ledger.jsonl`
   (owner-only 0600) — **even if the user never takes the play**. Reloading a saved

@@ -342,7 +342,7 @@ fn mcp_daily_playbook_and_play_review_tools() {
 
     // Tools advertised with correct annotations.
     let tools = by_id[&2]["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 35);
+    assert_eq!(tools.len(), 37);
     let daily = tools
         .iter()
         .find(|t| t["name"] == "daily_playbook")

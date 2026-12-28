@@ -1394,6 +1394,23 @@ fn review_play(r: &SlateReview, play: &Value, test: SetupTest) -> Result<Value, 
     check(r.cfg, r.http, &idea, r.use_ai, r.now, Some(test))
 }
 
+/// Review one already-built slate play against the knowledge map, its own
+/// setup history, and (when `use_ai`) live news plus blind reviewers. Used by
+/// strategies that keep an idea even when the verdict is not GO (Mind Move)
+/// instead of dropping every non-GO candidate.
+pub fn review_single_play(
+    r: &SlateReview,
+    play: &Value,
+    setup_days: &(dyn Fn(&[Bar]) -> Vec<bool> + Sync),
+    trials: usize,
+) -> Result<Value, String> {
+    let test = SetupTest {
+        days: setup_days,
+        trials,
+    };
+    review_play(r, play, test)
+}
+
 /// Shared inputs for reviewing one slate.
 pub struct SlateReview<'a> {
     pub cfg: &'a Config,
@@ -1493,15 +1510,26 @@ pub fn review_candidates<T: Sync>(
 
 /// The slate-level summary block, also shown at the top of the page.
 pub fn mind_summary(on: bool, use_ai: bool, shown: usize, reviewed: &Reviewed) -> Value {
+    mind_summary_slots(on, use_ai, shown, 7, reviewed)
+}
+
+/// Like [`mind_summary`] but for strategies whose slate is not seven slots.
+pub fn mind_summary_slots(
+    on: bool,
+    use_ai: bool,
+    shown: usize,
+    slots: usize,
+    reviewed: &Reviewed,
+) -> Value {
     let n = reviewed.rejected.len();
     let text = if !on {
         String::new()
     } else if shown == 0 {
         format!("No plays today. All {n} candidates checked were rejected.")
-    } else if shown < 7 {
-        format!("{shown} of 7 slots filled. {n} other candidates were checked and rejected, and nothing else qualified.")
+    } else if shown < slots {
+        format!("{shown} of {slots} slots filled. {n} other candidates were checked and rejected, and nothing else qualified.")
     } else {
-        format!("All 7 slots filled. {n} candidates were rejected along the way.")
+        format!("All {slots} slots filled. {n} candidates were rejected along the way.")
     };
     json!({
         "enabled": on,

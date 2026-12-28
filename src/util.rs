@@ -424,6 +424,19 @@ pub fn next_weekday(date: &str) -> Option<String> {
     None
 }
 
+/// Next US trading session strictly after `date` (weekends and modeled
+/// exchange holidays skipped).
+pub fn next_trading_session(date: &str) -> Option<String> {
+    let mut d = next_weekday(date)?;
+    for _ in 0..12 {
+        if !is_market_holiday(&d) {
+            return Some(d);
+        }
+        d = next_weekday(&d)?;
+    }
+    Some(d)
+}
+
 /// The next US trading weekday in ET (weekends skipped; exchange holidays are
 /// not modeled). After 16:00 ET on a weekday the next weekday is returned.
 /// Returns `(session_date, is_today)`.

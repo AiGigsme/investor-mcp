@@ -267,7 +267,7 @@ fn slate(cmd: &str, env: &[(String, String)]) -> Value {
 fn every_slate_shows_only_plays_whose_own_setup_made_money() {
     let fake = FakeServer::start(market_router());
     let mut shown = 0;
-    for cmd in ["playbook", "daily-mover", "ride-sell"] {
+    for cmd in ["playbook", "daily-mover", "ride-sell", "smalls"] {
         let dir = tempdir().unwrap();
         let mut env = fake.env(dir.path());
         set_env(&mut env, "INVESTOR_TRADE_MIND", "on");
@@ -322,7 +322,13 @@ fn every_slate_shows_only_plays_whose_own_setup_made_money() {
 #[test]
 fn small_account_slates_respect_the_price_cap() {
     let fake = FakeServer::start(market_router());
-    for cmd in ["playbook", "daily-mover", "ride-sell"] {
+    for cmd in [
+        "playbook",
+        "daily-mover",
+        "ride-sell",
+        "smalls",
+        "mind-move",
+    ] {
         let dir = tempdir().unwrap();
         let mut env = fake.env(dir.path());
         set_env(&mut env, "INVESTOR_ACCOUNT_SIZE", "2000");

@@ -34,8 +34,10 @@ cargo build --release
 ./target/release/investor-mcp playbook --open       # 7 plays for today / next session → terminal + HTML cards
 ./target/release/investor-mcp daily-mover --open    # Daily Mover: same-session $1–4+ stock swings, exit 15:50 ET
 ./target/release/investor-mcp ride-sell --open      # Ride & Sell: pre-earnings 2–21 day run-up, sell before the release
+./target/release/investor-mcp smalls --open        # Smalls: $1–$5 small-risk test plays, max $50 risk / $100, 24h cycle
+./target/release/investor-mcp mind-move --open      # Mind Move: daily LLM/mind-map idea, reviewed for a 24h cycle
 ./target/release/investor-mcp summary --open        # Strategy Summary: shadow performance of every generated play
-./target/release/investor-mcp dashboard --open      # local app at http://127.0.0.1:8787/ (7 Plays, Daily Mover, Ride & Sell, Summary)
+./target/release/investor-mcp dashboard --open      # local app at http://127.0.0.1:8787/ (7 Plays, Daily Mover, Ride & Sell, Smalls, Mind Move, Trade Intelligence, Summary, Robinhood)
 
 # Optional AI models (Muse 1.1, xAI, Perplexity, OpenCode Go):
 ./target/release/investor-mcp models set-key perplexity   # paste key at hidden prompt (never printed)
@@ -123,11 +125,11 @@ The rules and limitations are also available in MCP as resource `investor://seve
 
 ---
 
-## ★ More strategies: Daily Mover, Ride & Sell and the Strategy Summary
+## ★ More strategies: Daily Mover, Ride & Sell, Smalls, Mind Move and the Strategy Summary
 
 Strategies share the same play schema (conditional entry, stop, target 1 = sell
-50%, target 2 = runner, account-aware 1%-risk sizing example, management plan, hard
-exit, Trade Intelligence `mind` verdict and account/volume `account_fit`) and the same
+50%, target 2 = runner, account-aware sizing example, management plan, hard exit,
+Trade Intelligence `mind` verdict and account/volume `account_fit`) and the same
 local app. Each has its own dashboard page and its own CLI/MCP entry point:
 
 | Strategy | Page | CLI | MCP tool | What it does |
@@ -135,6 +137,8 @@ local app. Each has its own dashboard page and its own CLI/MCP entry point:
 | **7 Plays** | `/` | `investor-mcp playbook` | `daily_playbook` / `play_review` | Seven multi-day stock/ETF swing plans, 3/2/2 ET windows, exit within 7 days. |
 | **Daily Mover** | `/daily-mover` | `investor-mcp daily-mover` | `daily_mover_playbook` | Up to 7 **common stocks** with repeated $1–4+ daily swings, traded **same-session** (3 morning / 2 midday / 2 afternoon ET). **Hard exit by 15:50 ET — no overnight hold.** |
 | **Ride & Sell** | `/ride-sell` | `investor-mcp ride-sell` | `ride_sell_playbook` | Up to 7 stocks **2–21 days before earnings** in a gradual, constructive pre-earnings climb. Ride into strength, sell 50% at T1, **exit the rest by 15:40 ET on `exit_by` — the last safe session before the release** (earnings day for after-close reports; previous weekday for before-open/unknown). Never hold through the announcement as part of the plan. |
+| **Smalls** | `/smalls` | `investor-mcp smalls` | `smalls_playbook` | Up to 5 liquid **$1–$5 US common stocks** as small-risk test plays: dip-buy / breakout / range-bounce entries, **max $50 risk at the stop and max $100 position per play**, whole shares, **24-hour cycle** (exit remainder by 15:50 ET next session). |
+| **Mind Move** | `/mind-move` | `investor-mcp mind-move` | `mind_move_playbook` | **1–3 daily ideas** for the 24-hour cycle: configured LLMs pick from the knowledge map + liquid universe (fallback: local rules + own-history mind map when no key answers), then Trade Intelligence reviews every pick. GO / ADJUST / NO_GO stay visible for reading; the AI Stock Manager only acts on GO. |
 | **Trade Intelligence** | `/intelligence` | `investor-mcp check` / `investor-mcp ideas` | `trade_check` / `trade_ideas` / `trading_knowledge` | Rules + own-history replay + live news + blind AI review; wired automatically into the other strategies and available for manual checks/scans. |
 | **Strategy Summary** | `/summary` | `investor-mcp summary` | `strategy_summary` | **Shadow performance of every generated play — even if you never took it.** |
 
@@ -170,10 +174,44 @@ local app. Each has its own dashboard page and its own CLI/MCP entry point:
   and the management plan includes the pre-event exit step. Earnings dates/times are
   estimates companies can move — verify with investor relations.
 
+### Smalls — tiny-risk $1–$5 test plays (24-hour cycle)
+- **Universe**: `SMALLS_UNIVERSE` (liquid sub-$5 names) plus Robinhood movers and
+  StockTwits trending, filtered live to **$1.00–$5.00**, 20-day average dollar volume
+  >= $1M, 20-day average daily range >= 2.5%, common stocks only (no ETFs/ETNs).
+- **Screening/styles**: `DIP_BUY` (RSI 25–45 cool-off), `BREAKOUT_POP` (pressing the
+  20-day high with volume/momentum), `RANGE_SCALP` (mid-range lower-band buy). Up to
+  5 plays across the same morning/midday/afternoon ET windows.
+- **Size caps**: whole shares are the smaller of **$50 max risk at the stop** and
+  **$100 max position value** — the strategy deliberately ignores account size so the
+  test stays tiny even on the $2,200 MCP account. `sizing_example` and `account_fit`
+  both carry that share count (so the AI Stock Manager uses the same tiny size).
+- **Exit**: **24-hour cycle** — buy-limit/buy-stop today, sell 50% at Target 1, exit
+  any remainder by **15:50 ET on `exit_by`** (the next trading session, `horizon_days`
+  = 2; one overnight). Every play gets the same Trade Intelligence mind review.
+
+### Mind Move — a daily idea from the mind map & LLMs
+- **AI first**: asks every configured provider (Muse 1.1, xAI, Perplexity, OpenCode
+  Go) for 1–3 liquid US picks for a 24-hour cycle, grounded with the trading knowledge
+  map, account size and max share price. Strict JSON parsing; provider errors and
+  unusable symbols are recorded, never treated as instructions.
+- **Never empty when it can help**: if no AI key answers or all AI picks are unusable,
+  the local mind map (`orchestrator::find_ideas`: rules + replay on the stock's own
+  history) fills in — and a final short liquid-ticker fallback keeps a daily idea to
+  review. The slate records `mind.fallback_used`, provider results and the pick's
+  source (`ai` / `mind_fallback`).
+- **Plan + review**: entries/stops/targets are built from live public data (buy-limit
+  zone, stop 1.5 ATR, targets 1.5R/2.5R, exit by 15:50 ET on `exit_by`, default next
+  session for the 24-hour cycle). Every pick is judged by Trade Intelligence
+  (`review_single_play`: rules + own-basis replay + live/blind AI when enabled).
+  Unlike the other slates, picks stay visible with ADJUST/NO_GO verdicts so there is
+  always an idea to read; the AI Stock Manager acts only on **GO**.
+- Each play carries `pick` (`source`, `provider`, `model`, `why`,
+  `hold_sessions_requested`). Saved under `strategies/mind_move/`.
+
 ### Shadow performance — every play is tracked, whether you take it or not
 - Every generated slate appends each play to `~/.investor-mcp/strategies/<id>/ledger.jsonl`
   (owner-only 0600, deduplicated by `session_date|play_id`, so reloads/refreshes never
-  double-count). This runs for 7 Plays, Daily Mover and Ride & Sell.
+  double-count). This runs for 7 Plays, Daily Mover, Ride & Sell, Smalls and Mind Move.
 - The evaluator uses public daily bars: entry only on/after the session date (limit zone
   or breakout trigger; gap through the zone fills at the open), **conservative
   stop-first** if stop and target both touch on the same day, 50% at Target 1 with the
@@ -189,9 +227,10 @@ local app. Each has its own dashboard page and its own CLI/MCP entry point:
   per play**. Static pages save under `~/.investor-mcp/strategies/<id>/YYYY-MM-DD.html`
   (+ `latest.html`) and `~/.investor-mcp/strategies/summary.html`.
 - Files: `strategies/<id>/<date>.json`, `<date>.html`, `latest.html`, `ledger.jsonl`;
-  `strategies/summary.html`. Dashboard routes: `/daily-mover`, `/ride-sell`, `/summary`,
-  `/api/daily-mover`, `/api/ride-sell`, `/api/summary`; `/` remains the 7 Plays page
-  and all pages are linked from the top nav.
+  `strategies/summary.html`. Dashboard routes: `/daily-mover`, `/ride-sell`, `/smalls`,
+  `/mind-move`, `/summary`, `/api/daily-mover`, `/api/ride-sell`, `/api/smalls`,
+  `/api/mind-move`, `/api/summary`; `/` remains the 7 Plays page and all pages are
+  linked from the top nav.
 - **These are research plans and hypothetical shadow results, not investment advice
   and not your fills. Without the dashboard AI Stock Manager switched ON, no real orders are ever placed; with it ON, equity orders are approval-gated as described below.**
 
@@ -408,7 +447,7 @@ Fact names are listed in `src/knowledge.rs`. Strategies use the same condition f
 
 ---
 
-## Tool catalog (35 tools)
+## Tool catalog (37 tools)
 
 | Tool | What it does |
 |---|---|
@@ -446,11 +485,13 @@ Fact names are listed in `src/knowledge.rs`. Strategies use the same condition f
 | `model_strategy` | Ask the AI models for a new concrete, testable 1–7 day strategy (or refine your `idea`), grounded in today's slate. Read-only. |
 | `daily_mover_playbook` | Daily Mover slate: up to 7 common stocks with repeated $1–4+ daily swings ($1+ 20-day avg range, 7/20 days $1+, $20M+ dollar volume) as same-session morning/midday/afternoon plays (BREAKOUT_POP / DIP_BUY / RANGE_SCALP), entry/stop/T1/T2, 1%-risk sizing, management plan, **hard exit 15:50 ET on the session date**, live review, mover metrics, sentiment/catalysts, paper hint and shadow-performance entry. Saves JSON + HTML under `strategies/daily_mover`; `refresh: true` rebuilds. |
 | `ride_sell_playbook` | Ride & Sell slate: up to 7 stocks reporting earnings **2–21 days out** in a gradual pre-earnings climb, controlled pullback entry zone, stop/T1/T2, 50% at T1 + breakeven stop, earnings metadata (date, BMO/AMC timing, verified, days away), management plan and **hard exit 15:40 ET on `exit_by`** — last safe session before the release. Saves JSON + HTML under `strategies/ride_sell`; `refresh: true` rebuilds. |
-| `strategy_summary` | Shadow-tracked performance for 7 Plays, Daily Mover and Ride & Sell combined, including plays you never took: per-strategy + overall metrics (tracked, pending, no_entry, entered, open, closed, trigger rate, win rate, avg/total R, profit factor, best/worst R, hypothetical account %/$ at 1% risk per play), recent plays, current slate status, saved summary HTML path. Also writes the shadow ledger. |
+| `smalls_playbook` | Smalls slate: up to 5 liquid $1–$5 common stocks as small-risk test plays (DIP_BUY / BREAKOUT_POP / RANGE_SCALP), whole-share sizing capped at **$50 risk and $100 position per play**, 50% at T1, hard exit 15:50 ET next session (24-hour cycle), Trade Intelligence review, live review, paper hint and shadow-performance entry. Saves JSON + HTML under `strategies/smalls`; `refresh: true` rebuilds. |
+| `mind_move_playbook` | Mind Move slate: 1–3 daily ideas for a 24-hour cycle. Configured LLMs pick candidates grounded in the trading knowledge map (local mind-map fallback when no AI key answers or picks are unusable); each pick gets live-data entry/stop/targets and Trade Intelligence review; ADJUST/NO_GO picks stay visible but the AI Stock Manager only acts on GO. Saves JSON + HTML under `strategies/mind_move`; `refresh: true` rebuilds. |
+| `strategy_summary` | Shadow-tracked performance for all strategies — 7 Plays, Daily Mover, Ride & Sell, Smalls and Mind Move — including plays you never took: per-strategy + overall metrics (tracked, pending, no_entry, entered, open, closed, trigger rate, win rate, avg/total R, profit factor, best/worst R, hypothetical account %/$ at 1% risk per play), recent plays, current slate status, saved summary HTML path. Also writes the shadow ledger. |
 
 Every tool returns MCP `structuredContent` plus a pretty-printed JSON text block. Tool failures set `isError: true`; unknown tools return JSON-RPC `-32602`.
 
-Read-only tools advertise `readOnlyHint: true`; `paper_buy`/`paper_sell`/`daily_playbook`/`daily_mover_playbook`/`ride_sell_playbook`/`strategy_summary`/`research_playbook` are non-destructive local mutations; `paper_reset` advertises `destructiveHint: true` (paper account only). AI keys can be written from the dashboard's **Models & keys** panel or the CLI (`models set-key`), never through MCP tools.
+Read-only tools advertise `readOnlyHint: true`; `paper_buy`/`paper_sell`/`daily_playbook`/`daily_mover_playbook`/`ride_sell_playbook`/`smalls_playbook`/`mind_move_playbook`/`strategy_summary`/`research_playbook` are non-destructive local mutations; `paper_reset` advertises `destructiveHint: true` (paper account only). AI keys can be written from the dashboard's **Models & keys** panel or the CLI (`models set-key`), never through MCP tools.
 
 ---
 
@@ -574,11 +615,11 @@ cargo test --locked
 cargo build --release --locked
 ```
 
-- 122 unit tests: indicators, stock scoring, options pricing/Greeks/IV, backtest accounting, risk, prediction scoring (Polymarket/Kalshi), sentiment lexicon, RSS parsing/classification, paper ledger, US/Eastern time/DST math, 7 Plays slot assignment, trade-plan invariants, style classification, live status logic, Daily Mover / Ride & Sell earnings parsing + exit-date rules + candidate filters, own-setup history replay + honest A/B/C grading rules, shadow ledger dedupe + permission bits, shadow evaluator (stop-first same-day ordering, breakout trigger fills, gap fills, 50% T1 + breakeven, time exits, metrics aggregation), Trade Intelligence knowledge rules + blind/Perplexity review + account sizing, header status-dot tones, private file writes, provider aliases/config resolution, key-prefix mix-up rejection, secret-store roundtrip/permissions/redaction, JSON extraction from model answers, verdict normalization, consensus and context building.
-- 35 integration tests spin up a local fake HTTP server (market APIs + public earnings metadata + fake OpenAI-compatible model endpoints for Muse/xAI/Perplexity/OpenCode Go, including OpenCode Go's required `x-opencode-session` check) and drive the **real binary** over stdio JSON-RPC, the CLI, and the dashboard HTTP server: every tool, error semantics, resource reads, protocol negotiation, paper-state persistence, 7 Plays generation/persistence/ownership/permission bits, MCP `daily_playbook`/`play_review`/`daily_mover_playbook`/`ride_sell_playbook`/`strategy_summary`/`list_models`/`research_playbook`/`ask_models`/`model_strategy`, static HTML output, dashboard `/`, `/daily-mover`, `/ride-sell`, `/summary`, `/api/playbook`, `/api/daily-mover`, `/api/ride-sell`, `/api/summary`, `/research`, `/refresh`, `/api/robinhood` connection panel + probe + full in-app OAuth flow + `/robinhood` investing screen + `/api/robinhood/overview` accounts/positions/coverage (fake register/token/MCP endpoints, loopback callback, read-only call, write-tool refusal, token refresh, sign-out, 0600 token file, no token echo), `/health` and 404, Daily Mover same-session schema + saved slate reuse + refresh + ledger dedupe, Ride & Sell earnings window/exit-before-release rules, seeded historical plays evaluated as closed/no-entry in the shadow summary without double-counting, `models` key add/remove/status/test with no secret ever printed, research caching/refresh/subset invalidation, AI panel + per-card verdict rendering, ask/strategy CLI output, the dashboard **Models & keys** panel/API (per-provider save, prefix mix-up rejection, model override, test all/single, remove, no key echo), Trade Intelligence `trade_check`/`trade_ideas`/`trading_knowledge` + dashboard page, automatic Trade Intelligence review on 7 Plays / Daily Mover / Ride & Sell (own-setup replay, rejected plays stay out with reasons, honest A/B/C grades, one whole-share size, `mind` block, live AI + blind reviewers, on/off switches), wide 7 Plays universe with account price cap on all strategies, OpenCode Go provider (`deepseek-v4.1-flash`, session header, alias/model override, research with only OpenCode configured), header status dots, `/robinhood` overview, approval-gated AI Stock Manager switches (manager ON/OFF + Require my approval ON/OFF, typed ALLOW_UNATTENDED opt-in, proposal approve/decline, auto-submit when approval OFF, manual order preview/place/cancel, owner-only trading log/state, no token/account leaks), and `INVESTOR_NO_BROWSER` safety so tests never open the real browser.
+- 125 unit tests: indicators, stock scoring, options pricing/Greeks/IV, backtest accounting, risk, prediction scoring (Polymarket/Kalshi), sentiment lexicon, RSS parsing/classification, paper ledger, US/Eastern time/DST math, 7 Plays slot assignment, trade-plan invariants, style classification, live status logic, Daily Mover / Ride & Sell earnings parsing + exit-date rules + candidate filters, own-setup history replay + honest A/B/C grading rules, shadow ledger dedupe + permission bits, shadow evaluator (stop-first same-day ordering, breakout trigger fills, gap fills, 50% T1 + breakeven, time exits, metrics aggregation), Trade Intelligence knowledge rules + blind/Perplexity review + account sizing, header status-dot tones, private file writes, provider aliases/config resolution, key-prefix mix-up rejection, secret-store roundtrip/permissions/redaction, JSON extraction from model answers, verdict normalization, consensus and context building.
+- 37 integration tests spin up a local fake HTTP server (market APIs + public earnings metadata + fake OpenAI-compatible model endpoints for Muse/xAI/Perplexity/OpenCode Go, including OpenCode Go's required `x-opencode-session` check) and drive the **real binary** over stdio JSON-RPC, the CLI, and the dashboard HTTP server: every tool, error semantics, resource reads, protocol negotiation, paper-state persistence, 7 Plays generation/persistence/ownership/permission bits, MCP `daily_playbook`/`play_review`/`daily_mover_playbook`/`ride_sell_playbook`/`smalls_playbook`/`mind_move_playbook`/`strategy_summary`/`list_models`/`research_playbook`/`ask_models`/`model_strategy`, static HTML output, dashboard `/`, `/daily-mover`, `/ride-sell`, `/smalls`, `/mind-move`, `/summary`, `/api/playbook`, `/api/daily-mover`, `/api/ride-sell`, `/api/smalls`, `/api/mind-move`, `/api/summary`, `/research`, `/refresh`, `/api/robinhood` connection panel + probe + full in-app OAuth flow + `/robinhood` investing screen + `/api/robinhood/overview` accounts/positions/coverage (fake register/token/MCP endpoints, loopback callback, read-only call, write-tool refusal, token refresh, sign-out, 0600 token file, no token echo), `/health` and 404, Daily Mover same-session schema + saved slate reuse + refresh + ledger dedupe, Ride & Sell earnings window/exit-before-release rules, Smalls $1–$5 risk/position caps + 24-hour exit schema + ledger, Mind Move AI-pick path and mind-map fallback + seed/no-secret checks, seeded historical plays evaluated as closed/no-entry in the shadow summary without double-counting, `models` key add/remove/status/test with no secret ever printed, research caching/refresh/subset invalidation, AI panel + per-card verdict rendering, ask/strategy CLI output, the dashboard **Models & keys** panel/API (per-provider save, prefix mix-up rejection, model override, test all/single, remove, no key echo), Trade Intelligence `trade_check`/`trade_ideas`/`trading_knowledge` + dashboard page, automatic Trade Intelligence review on 7 Plays / Daily Mover / Ride & Sell / Smalls (own-setup replay, rejected plays stay out with reasons, honest A/B/C grades, one whole-share size, `mind` block, live AI + blind reviewers, on/off switches), Mind Move's review-keeps-idea behavior, wide 7 Plays universe with account price cap on all strategies, OpenCode Go provider (`deepseek-v4.1-flash`, session header, alias/model override, research with only OpenCode configured), header status dots, `/robinhood` overview, approval-gated AI Stock Manager switches (manager ON/OFF + Require my approval ON/OFF, typed ALLOW_UNATTENDED opt-in, proposal approve/decline, auto-submit when approval OFF, manual order preview/place/cancel, owner-only trading log/state, no token/account leaks), and `INVESTOR_NO_BROWSER` safety so tests never open the real browser.
 - CI workflow (`.github/workflows/ci.yml`) runs fmt, clippy `-D warnings`, tests and release build on Ubuntu and macOS.
 
-Project layout: `src/tools.rs` (schemas + dispatcher), `src/mcp.rs` (JSON-RPC/stdio), modules per domain (`robinhood.rs`, `analysis.rs`, `options.rs`, `backtest.rs`, `risk.rs`, `prediction.rs`, `sentiment.rs`, `news.rs`, `paper.rs`), `src/playbook.rs` + `src/playbook_html.rs` + `src/dashboard.rs` (7 Plays engine, card renderer, local app), `src/daily_mover.rs` + `src/ride_sell.rs` + `src/strategies.rs` + `src/performance.rs` (the other strategies, registry/rendering, shadow ledger/evaluator/summary), `src/knowledge.rs` + `src/replay.rs` + `src/orchestrator.rs` + `src/intelligence_html.rs` + `src/intelligence.js` + `src/intelligence.css` + `knowledge/trading_map.json` (Trade Intelligence knowledge map, own-history replay, automatic mind review, idea finder, page), `src/sites.rs` (in-app OAuth 2.1 + PKCE hosted-MCP connector for Robinhood with loopback callback, token refresh, tool catalog and read-only tool calls), `src/models.rs` (Muse/xAI/Perplexity/OpenCode Go providers, Perplexity Agent API, OpenCode Go `x-opencode-session` header, secret store, chat client), `src/research.rs` (AI research prompts/merge, ask, strategy), `src/guide.rs` (MCP resources), `src/cli.rs`.
+Project layout: `src/tools.rs` (schemas + dispatcher), `src/mcp.rs` (JSON-RPC/stdio), modules per domain (`robinhood.rs`, `analysis.rs`, `options.rs`, `backtest.rs`, `risk.rs`, `prediction.rs`, `sentiment.rs`, `news.rs`, `paper.rs`), `src/playbook.rs` + `src/playbook_html.rs` + `src/dashboard.rs` (7 Plays engine, card renderer, local app), `src/daily_mover.rs` + `src/ride_sell.rs` + `src/smalls.rs` + `src/mind_move.rs` + `src/strategies.rs` + `src/performance.rs` (the other strategies incl. Smalls and Mind Move, registry/rendering, shadow ledger/evaluator/summary), `src/knowledge.rs` + `src/replay.rs` + `src/orchestrator.rs` + `src/intelligence_html.rs` + `src/intelligence.js` + `src/intelligence.css` + `knowledge/trading_map.json` (Trade Intelligence knowledge map, own-history replay, automatic mind review, idea finder, page), `src/sites.rs` (in-app OAuth 2.1 + PKCE hosted-MCP connector for Robinhood with loopback callback, token refresh, tool catalog and read-only tool calls), `src/models.rs` (Muse/xAI/Perplexity/OpenCode Go providers, Perplexity Agent API, OpenCode Go `x-opencode-session` header, secret store, chat client), `src/research.rs` (AI research prompts/merge, ask, strategy), `src/guide.rs` (MCP resources), `src/cli.rs`.
 
 ---
 
@@ -591,7 +632,7 @@ Project layout: `src/tools.rs` (schemas + dispatcher), `src/mcp.rs` (JSON-RPC/st
 - Paper fills use live quote bid/ask with no commission or slippage model; they are simulations and do not prove real fills.
 - **7 Plays:** all seven plans are conditional and some may never trigger; if a window closes without a valid entry, skip it. ATR/support stops can be gapped through, and the plan does not model slippage, taxes or dividends. Earnings dates are not fetched — check them before holding. US exchange holidays are not in the calendar (weekends roll to Monday; if a holiday closes the market, regenerate on the next open). Sentiment/catalyst enrichment is best-effort and may be marked unavailable for a symbol. Be sure you understand the risk: total loss of a position is possible; position sizing is an example, not a recommendation.
 - **In-app Robinhood connection & trading:** OAuth sign-in runs locally (PKCE + loopback callback); tokens are stored owner-only (0600) in `~/.investor-mcp/site_tokens.json` on this computer and are never shown. Read-only tools run directly; **equity buys/sells** are possible only through the approval-gated AI Stock Manager panel (manager switch ON, explicit approval, and Robinhood human approval ON unless you deliberately turn Require my approval OFF). Other write tools remain refused. **Real money risk:** orders can lose money, limits can fill or not fill, and turning Require my approval OFF together with Robinhood approval OFF lets the manager trade autonomously without asking you. Trading state/log live owner-only in `~/.investor-mcp/trading_state.json` and `trading_log.jsonl`. Robinhood's OAuth/MCP infrastructure can change, rate-limit or revoke access; public data remains available without sign-in.
-- **New strategies & shadow performance:** Daily Mover is a heuristic screen on daily ranges/liquidity, not a prediction of intraday movement; Ride & Sell relies on public earnings dates/times that can be estimated or moved by companies. Shadow performance is a daily-bar approximation of plan rules (entry timing inside a window, gap fills, intraday path) with no fees/slippage, assumes 1% risk per play, and is not your actual fills; past hypothetical results do not predict future outcomes.
+- **New strategies & shadow performance:** Daily Mover is a heuristic screen on daily ranges/liquidity, not a prediction of intraday movement; Ride & Sell relies on public earnings dates/times that can be estimated or moved by companies. **Smalls** deliberately tests $1–$5 stocks with tiny capped size (max $50 risk / $100 position per play); sub-$5 names are volatile, spreads can widen, and a 24-hour hold can gap through stops. **Mind Move** uses optional LLM picks (which can be wrong, stale or hallucinate) plus a deterministic local mind-map fallback; ADJUST/NO_GO picks remain visible for reading and never trigger the AI Stock Manager. Shadow performance is a daily-bar approximation of plan rules (entry timing inside a window, gap fills, intraday path) with no fees/slippage, assumes 1% risk per play, and is not your actual fills; past hypothetical results do not predict future outcomes.
 - **AI research (Muse 1.1 / xAI / Perplexity / OpenCode Go):** optional; without keys those commands return a clear add-key message while the 7 Plays and everything else still work. Model answers, verdicts, strategy ideas and citations can be wrong, stale or hallucinated; the app records failures per provider and marks unparseable responses but cannot verify model claims. Model IDs and provider APIs can change — use `models` / `models test` and `models set-model` if a default stops working. Perplexity uses the **Agent API** (`/v1/agent`, effort level default `fast`; saved `sonar*` model values are mapped automatically) because Perplexity ended Sonar Chat Completions support on 2026-09-27. xAI (`grok-4.20-0309-reasoning`) answers from model knowledge (legacy Live Search is deprecated). OpenCode Go (`deepseek-v4.1-flash` default; `deepseek-v4-pro`/others via `models set-model opencode <id>`) uses `https://opencode.ai/inference/go/openai/v1` with the required `x-opencode-session` header; it is intended for coding-agent traffic, so check its terms before using it for market research. Add keys in the dashboard **Models & keys** panel and click **Test all connections**; model names/APIs can change, so use `models set-model` if a default stops working. All four providers were live-verified with `models test` on 2026-12-28 (OpenCode Go `deepseek-v4.1-flash` replied OK).
 - No tool can place, cancel/modify, or transfer real orders or move money. Keep Robinhood trade approvals enabled if you connect the official Trading MCP.
 - Data is provided for personal research; respect each venue's terms.

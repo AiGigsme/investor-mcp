@@ -683,7 +683,7 @@ fn ask_and_strategy_cli_and_mcp_tools() {
 
     // Tools list includes the four AI tools with expected annotations.
     let tools = by_id[&2]["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 35);
+    assert_eq!(tools.len(), 37);
     let tool = |name: &str| {
         tools
             .iter()

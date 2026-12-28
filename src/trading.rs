@@ -628,7 +628,7 @@ fn manager_candidates(cfg: &Config, session: &str) -> Vec<(String, Value, Value)
     let mut slates: Vec<(&str, std::path::PathBuf)> = Vec::new();
     let (seven_json, _) = crate::playbook::playbook_paths(cfg, session);
     slates.push(("seven_plays", seven_json));
-    for id in ["daily_mover", "ride_sell"] {
+    for id in ["daily_mover", "ride_sell", "smalls", "mind_move"] {
         slates.push((
             id,
             crate::performance::strategy_dir(cfg, id).join(format!("{session}.json")),
@@ -1032,6 +1032,53 @@ mod tests {
         assert_eq!(recent_log(&cfg, 10).len(), 1);
         set_active(&cfg, false).unwrap();
         assert!(!is_active(&cfg));
+    }
+
+    #[test]
+    fn manager_candidates_reads_smalls_and_mind_move_go_plays() {
+        let dir = tempdir().unwrap();
+        let cfg = Config {
+            home: dir.path().to_path_buf(),
+            ..Config::from_env()
+        };
+        let session = "2026-12-29";
+        for (id, sym, price) in [("smalls", "SNDL", 2.5), ("mind_move", "F", 25.0)] {
+            let dir = crate::performance::strategy_dir(&cfg, id);
+            std::fs::create_dir_all(&dir).unwrap();
+            let slate = json!({
+                "session_date": session,
+                "plays": [{
+                    "id": format!("{session}-01"),
+                    "symbol": sym,
+                    "direction": "LONG",
+                    "style": "DIP_BUY",
+                    "grade": "B",
+                    "thesis": "test",
+                    "entry": {"reference": price, "low": price - 0.1, "high": price + 0.1},
+                    "stop": price - 1.0,
+                    "target_1": price + 1.5,
+                    "exit_by": session,
+                    "mind": {"verdict": "GO", "headline": "GO"},
+                    "account_fit": {"suggested_shares": 10.0},
+                    "sizing_example": {"shares": 10.0}
+                }]
+            });
+            std::fs::write(
+                dir.join(format!("{session}.json")),
+                serde_json::to_string_pretty(&slate).unwrap(),
+            )
+            .unwrap();
+        }
+        let got = manager_candidates(&cfg, session);
+        assert_eq!(got.len(), 2, "{got:#?}");
+        let ids: Vec<&str> = got.iter().map(|(id, _, _)| id.as_str()).collect();
+        assert!(
+            ids.contains(&"smalls") && ids.contains(&"mind_move"),
+            "{ids:?}"
+        );
+        let smalls = got.iter().find(|(id, _, _)| id == "smalls").unwrap();
+        assert_eq!(smalls.2["quantity"], "10");
+        assert_eq!(smalls.2["symbol"], "SNDL");
     }
 
     #[test]

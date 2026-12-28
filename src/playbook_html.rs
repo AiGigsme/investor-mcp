@@ -1009,6 +1009,8 @@ pub fn dashboard_links() -> HashMap<String, String> {
     m.insert("seven_plays".into(), "/".into());
     m.insert("daily_mover".into(), "/daily-mover".into());
     m.insert("ride_sell".into(), "/ride-sell".into());
+    m.insert("smalls".into(), "/smalls".into());
+    m.insert("mind_move".into(), "/mind-move".into());
     m.insert("orchestrator".into(), "/intelligence".into());
     m.insert("summary".into(), "/summary".into());
     m.insert("robinhood".into(), "/robinhood".into());
@@ -1020,6 +1022,8 @@ pub(crate) fn nav_html(active: &str, links: &HashMap<String, String>) -> String 
         ("seven_plays", "7 Plays"),
         ("daily_mover", "Daily Mover"),
         ("ride_sell", "Ride & Sell"),
+        ("smalls", "Smalls"),
+        ("mind_move", "Mind Move"),
         ("orchestrator", "Trade Intelligence"),
         ("summary", "Strategy Summary"),
         ("robinhood", "Robinhood"),
@@ -2138,7 +2142,7 @@ pub fn render_summary_page(
         "<div class=\"summary-note\"><b>Not investment advice.</b> {}</div>",
         esc(s(summary, &["disclaimer"]))
     ));
-    html.push_str("<div class=\"summary-note\"><b>How to use:</b> each strategy has its own page in the dashboard (links above) and its own CLI command: <code>investor-mcp playbook</code> (7 Plays), <code>investor-mcp daily-mover</code>, <code>investor-mcp ride-sell</code>, plus <code>investor-mcp summary</code> for this page. MCP tools: <code>daily_playbook</code>, <code>daily_mover_playbook</code>, <code>ride_sell_playbook</code>, <code>strategy_summary</code>.</div>");
+    html.push_str("<div class=\"summary-note\"><b>How to use:</b> each strategy has its own page in the dashboard (links above) and its own CLI command: <code>investor-mcp playbook</code> (7 Plays), <code>investor-mcp daily-mover</code>, <code>investor-mcp ride-sell</code>, <code>investor-mcp smalls</code>, <code>investor-mcp mind-move</code>, plus <code>investor-mcp summary</code> for this page. MCP tools: <code>daily_playbook</code>, <code>daily_mover_playbook</code>, <code>ride_sell_playbook</code>, <code>smalls_playbook</code>, <code>mind_move_playbook</code>, <code>strategy_summary</code>.</div>");
     html.push_str("</div></body></html>\n");
     let _ = dashboard;
     html

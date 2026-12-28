@@ -176,7 +176,7 @@ fn mcp_stdio_full_tool_matrix_with_fake_sources() {
     // ping / tools / resources
     assert_eq!(by_id[&3]["result"], json!({}));
     let tools = by_id[&4]["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 35);
+    assert_eq!(tools.len(), 37);
     let by_name: HashMap<&str, &Value> = tools
         .iter()
         .map(|t| (t["name"].as_str().unwrap(), t))
@@ -581,7 +581,7 @@ fn cli_commands_and_error_codes() {
     let (code, out, _) = run_bin(&["tools", "--json"], &env, None);
     assert_eq!(code, 0);
     let defs: Value = serde_json::from_str(&out).unwrap();
-    assert_eq!(defs.as_array().unwrap().len(), 35);
+    assert_eq!(defs.as_array().unwrap().len(), 37);
 
     // resources
     let (code, out, _) = run_bin(&["resources"], &env, None);

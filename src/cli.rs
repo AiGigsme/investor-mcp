@@ -31,6 +31,10 @@ USAGE:
                                              Daily Mover slate: same-session $1–4+ stock swings, exit 15:50 ET
     investor-mcp ride-sell [--refresh] [--json] [--open]
                                              Ride & Sell slate: pre-earnings run-up, sell before the release
+    investor-mcp smalls [--refresh] [--json] [--open]
+                                             Smalls slate: $1–$5 stocks, max $50 risk / $100 per play, 24h cycle
+    investor-mcp mind-move [--refresh] [--json] [--open]
+                                             Mind Move slate: daily LLM/mind-map idea, reviewed for a 24h cycle
     investor-mcp check \"buy 50 AAPL at 190, sell at 192.50, stop 188.75\"
                        [--account N] [--risk PCT] [--no-ai] [--json]
                                              Judge your trade: rules, its own history, live news
@@ -40,8 +44,8 @@ USAGE:
     investor-mcp knowledge [--json] [--open] The sourced knowledge map behind check and ideas
     investor-mcp summary [--json] [--open]   Strategy summary: shadow performance of every strategy/play
     investor-mcp dashboard [--port 8787] [--open] [--refresh]
-                                             Local app on 127.0.0.1: 7 Plays, Daily Mover, Ride & Sell,
-                                             Summary, AI keys and 🦅 Connect Robinhood (in-app OAuth)
+                                             Local app on 127.0.0.1: 7 Plays, Daily Mover, Ride & Sell, Smalls,
+                                             Mind Move, Summary, AI keys and Connect Robinhood
     investor-mcp models [--json]             List optional AI providers: Muse 1.1, xAI, Perplexity
     investor-mcp models set-key <provider> [--stdin]
                                              Save an API key (hidden prompt; never printed) to secrets.json
@@ -69,6 +73,8 @@ EXAMPLES:
     investor-mcp playbook --open
     investor-mcp daily-mover --open
     investor-mcp ride-sell --open
+    investor-mcp smalls --open
+    investor-mcp mind-move --open
     investor-mcp summary --open
     investor-mcp dashboard --open
     investor-mcp models set-key perplexity        # paste key at hidden prompt (never printed)
@@ -128,6 +134,8 @@ pub fn run_with_args(args: &[String]) -> i32 {
         "review" | "play-review" => cmd_review(&args[1..]),
         "daily-mover" | "dailymover" | "mover" => cmd_strategy_cli(&args[1..], "daily_mover"),
         "ride-sell" | "ridesell" | "ride" => cmd_strategy_cli(&args[1..], "ride_sell"),
+        "smalls" | "small" => cmd_strategy_cli(&args[1..], "smalls"),
+        "mind-move" | "mindmove" | "mind" => cmd_strategy_cli(&args[1..], "mind_move"),
         "check" | "trade-check" => cmd_check(&args[1..]),
         "ideas" | "trade-ideas" => cmd_ideas(&args[1..]),
         "knowledge" => cmd_knowledge(&args[1..]),

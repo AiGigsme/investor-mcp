@@ -227,8 +227,11 @@ fn handle_conn(
 pub const FIXTURE_SYMBOLS: &[&str] = &[
     "AAPL", "MSFT", "SPY", "NVDA", "QQQ", "IWM", "XLK", "XLF", "XLE", "XLV", "XLY", "XLP", "XLI",
     "XLU", "GLD", "TLT", "SH", "PSQ", "AMZN", "GOOGL", "META", "TSLA", "AVGO", "NFLX", "AMD",
-    "JPM", "COST", "DIA", "F", "SOFI", "AAL", "BAC", "INTC", "PFE", "CMCSA", "HBAN",
+    "JPM", "COST", "DIA", "F", "SOFI", "AAL", "BAC", "INTC", "PFE", "CMCSA", "HBAN", "SNDL",
+    "PLUG", "SOUN", "RIG", "TLRY",
 ];
+
+pub const SMALL_PRICE_FIXTURES: &[&str] = &["SNDL", "PLUG", "SOUN", "RIG", "TLRY"];
 
 pub fn bar_close(symbol: &str, i: usize) -> f64 {
     let (base, slope) = match symbol {
@@ -241,6 +244,12 @@ pub fn bar_close(symbol: &str, i: usize) -> f64 {
         "PFE" => (82.0, 0.01),
         "CMCSA" => (30.0, 0.01),
         "HBAN" => (25.0, 0.02),
+        // $1–$5 fixtures for the Smalls strategy.
+        "SNDL" => (2.10, 0.0012),
+        "PLUG" => (3.10, 0.0015),
+        "SOUN" => (1.70, 0.0010),
+        "RIG" => (4.20, 0.0011),
+        "TLRY" => (1.40, 0.0008),
         "AAPL" => (100.0, 0.12),
         "MSFT" => (150.0, 0.10),
         "SPY" => (400.0, 0.08),
@@ -295,6 +304,40 @@ pub fn bars_json(symbol: &str, n: usize) -> String {
             "interpolated": false
         }));
     }
+    serde_json::json!({"symbol": symbol, "historicals": rows}).to_string()
+}
+
+/// 260 proportional daily bars for the $1–$5 Smalls fixtures: a gentle climb
+/// with a regular pullback wave so dip/breakout/range screens all see setups.
+fn smalls_bars_json(symbol: &str) -> String {
+    let n = 260usize;
+    let end = last_close(symbol, 260);
+    let start = end * 0.82;
+    let phase = SMALL_PRICE_FIXTURES
+        .iter()
+        .position(|x| *x == symbol)
+        .unwrap_or(0) as f64
+        * 0.6;
+    let close = |i: usize| {
+        let trend = start + (end - start) * (i as f64 / (n - 1) as f64);
+        let wave = (i as f64 * 0.55 + phase).sin() * end * 0.045;
+        (trend + wave).max(0.5)
+    };
+    let rows: Vec<serde_json::Value> = (0..n)
+        .map(|i| {
+            let c = close(i);
+            let o = if i == 0 { c } else { close(i - 1) };
+            let (y, m, d) = investor_mcp::util::civil_from_days(20_000 + i as i64 - 259);
+            serde_json::json!({
+                "begins_at": format!("{y:04}-{m:02}-{d:02}T00:00:00Z"),
+                "open_price": format!("{o:.4}"),
+                "close_price": format!("{c:.4}"),
+                "high_price": format!("{:.4}", c * 1.035),
+                "low_price": format!("{:.4}", c * 0.965),
+                "volume": 6_000_000
+            })
+        })
+        .collect();
     serde_json::json!({"symbol": symbol, "historicals": rows}).to_string()
 }
 
@@ -379,6 +422,9 @@ pub fn market_router(
         if let Some(rest) = path_only.strip_prefix("/marketdata/historicals/") {
             let sym = rest.trim_end_matches('/').to_ascii_uppercase();
             if known_symbol(&sym) {
+                if SMALL_PRICE_FIXTURES.contains(&sym.as_str()) {
+                    return FakeReply::json(200, smalls_bars_json(&sym));
+                }
                 if sym == "COST" && query.contains("5year") {
                     // Long, choppy uptrend whose dips reliably bounce.
                     return FakeReply::json(200, dip_bars_json(&sym));
@@ -940,6 +986,14 @@ pub fn market_router(
                     "overall": format!("{provider} overall: regime is mixed; size carefully and honor stops."),
                     "strategy_idea": format!("{provider}-STRATEGY-IDEA: buy first pullback to the 20-day SMA in relative-strength leaders during the midday window; stop 1.5 ATR; exit within 5 days."),
                     "plays": plays
+                })
+                .to_string()
+            } else if user_text.contains("task=mind_move") {
+                serde_json::json!({
+                    "picks": [
+                        {"symbol": "F", "why": "fixture AI pick: steady industrial bounce", "hold_sessions": 2},
+                        {"symbol": "SOFI", "why": "fixture AI pick: momentum continuation", "hold_sessions": 2}
+                    ]
                 })
                 .to_string()
             } else if user_text.contains("task=blind_review") {
