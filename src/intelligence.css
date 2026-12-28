@@ -103,7 +103,7 @@
 .ti-strat-row.off{border-left-color:#54657f}
 .ti-strat-head{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
 .ti-strat-mark{font-weight:900;font-size:14px;flex:0 0 auto}
-.ti-strat-row.go .ti-strat-mark{color:var(--green)}.ti-strat-row.warn .ti-strat-mark{color:var(--amber)}.ti-strat-row.no .ti-strat-mark{color:var(--red)}.ti-strat-row.off .ti-strat-mark{color:var(--muted)}
+.ti-strat-row.go .ti-strat-mark{color:var(--green)}.ti-strat-row.warn .ti-strat-mark{color:var(--amber)}.ti-strat-row.no .ti-strat-mark{color:var(--red)}.ti-strat-row.off .ti-strat-mark{color:var(--red)}
 .ti-strat-name{font-weight:800;font-size:13px}
 .ti-strat-tag{font-size:10px;text-transform:uppercase;letter-spacing:.05em;font-weight:800;border:1px solid var(--line);border-radius:999px;padding:1px 7px;color:#c6d4ea}
 .ti-strat-row.go .ti-strat-tag{color:var(--green);border-color:rgba(52,211,153,.5)}

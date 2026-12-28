@@ -214,8 +214,8 @@
     (r.strategies||[]).forEach(function(s){
       var val=String(s.verdict||'');
       var tone=s.lines_up?'go':(s.active?'warn':(val==='NO_GO'?'no':'off'));
-      var mark=s.lines_up?'✓':(s.active?'!':(val==='NO_GO'?'✗':'–'));
-      var tag=s.lines_up?'LINES UP':(s.active?'CAUTION · conditions live, history not confirmed':(val==='NO_GO'?'NO · not right for this strategy':'not live now'));
+      var mark=s.lines_up?'✓':(s.active?'!':'✗');
+      var tag=s.lines_up?'LINES UP':(s.active?'CAUTION · conditions live, history not confirmed':(val==='NO_GO'?'NO · not right for this strategy':'NOT LIVE NOW · does not line up'));
       var row=el('div','ti-strat-row '+tone);
       var head=el('div','ti-strat-head');
       head.appendChild(el('span','ti-strat-mark',mark));

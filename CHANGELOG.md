@@ -11,7 +11,8 @@
   providers from a saved/partial run appear as grey "not used" tiles.
 - **Strategy lineup blocks**: each scanned knowledge-map strategy gets a colored block
   (green ✓ LINES UP, amber ! CAUTION — conditions live but history not confirmed,
-  red ✗ NO — not right for this strategy, grey – not live now) with a score bar and
+  red ✗ NO — not right for this strategy, grey block with red ✗ NOT LIVE NOW — does
+  not line up) with a score bar and
   compact verdict/summary/plan detail instead of a plain text list.
 - **Map colors**: the knowledge-map strategy nodes now color green/amber/red for
   lines up / caution / not live (previously only active strategies turned green),
