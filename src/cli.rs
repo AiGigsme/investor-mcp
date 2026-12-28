@@ -51,7 +51,7 @@ USAGE:
     investor-mcp models set-base <provider> <url>
     investor-mcp models test [providers...] [--json]
                                              Tiny live connectivity test for configured providers
-    investor-mcp research [--models muse,xai,perplexity] [--refresh] [--no-web] [--json]
+    investor-mcp research [--models muse,xai,perplexity,opencode] [--refresh] [--no-web] [--json]
                                              Have AI models research the 7 plays + suggest a new strategy
     investor-mcp ask <question...> [--models ...] [--no-web] [--no-context] [--json]
                                              Ask the models a free-form question (with slate context)
@@ -103,6 +103,7 @@ AI providers (optional, for research on the 7 plays and asking for new strategie
     Muse 1.1 (Meta)   default model muse-ember-1.1
     xAI (Grok)        default model grok-4.20-0309-reasoning
     Perplexity        default effort fast (Agent API, live web search + citations)
+    OpenCode Go       default model deepseek-v4.1-flash (OpenAI-compatible Go API; sends x-opencode-session)
     Keys are stored owner-only (0600) in ~/.investor-mcp/secrets.json or read from env; they are
     never printed or returned. Models can be wrong or hallucinate — verify facts and citations.
 
@@ -989,8 +990,9 @@ fn add_model_list(list: &mut Vec<String>, raw: &str) -> Result<(), String> {
         if t.is_empty() {
             continue;
         }
-        let id = models::normalize_provider(t)
-            .ok_or_else(|| format!("unknown model provider '{t}'; use muse, xai or perplexity"))?;
+        let id = models::normalize_provider(t).ok_or_else(|| {
+            format!("unknown model provider '{t}'; use muse, xai, perplexity or opencode")
+        })?;
         if !list.iter().any(|x| x == id) {
             list.push(id.to_string());
         }
@@ -1071,9 +1073,9 @@ fn print_models_status(cfg: &Config, as_json: bool) {
         println!("Configured: {}", configured.join(", "));
     }
     println!(
-        "Add a key (hidden prompt, stored 0600): investor-mcp models set-key <muse|xai|perplexity>"
+        "Add a key (hidden prompt, stored 0600): investor-mcp models set-key <muse|xai|perplexity|opencode>"
     );
-    println!("  or env: MUSE_API_KEY / MODEL_API_KEY · XAI_API_KEY · PERPLEXITY_API_KEY");
+    println!("  or env: MUSE_API_KEY / MODEL_API_KEY · XAI_API_KEY · PERPLEXITY_API_KEY · OPENCODE_API_KEY");
     println!(
         "Keys are never printed or returned. Secrets file: {}",
         st["secrets_file"].as_str().unwrap_or("")
@@ -1128,7 +1130,9 @@ fn cmd_models(rest: &[String]) -> i32 {
                 }
             }
             let Some(p) = provider else {
-                eprintln!("usage: investor-mcp models set-key <muse|xai|perplexity> [--stdin]");
+                eprintln!(
+                    "usage: investor-mcp models set-key <muse|xai|perplexity|opencode> [--stdin]"
+                );
                 return 2;
             };
             let spec = match models::resolve_spec(p) {
@@ -1181,7 +1185,7 @@ fn cmd_models(rest: &[String]) -> i32 {
         }
         "remove-key" => {
             let Some(p) = rest.get(1) else {
-                eprintln!("usage: investor-mcp models remove-key <muse|xai|perplexity>");
+                eprintln!("usage: investor-mcp models remove-key <muse|xai|perplexity|opencode>");
                 return 2;
             };
             match models::remove_key(&cfg, p) {
@@ -1205,7 +1209,7 @@ fn cmd_models(rest: &[String]) -> i32 {
         }
         "set-model" => {
             let (Some(p), Some(m)) = (rest.get(1), rest.get(2)) else {
-                eprintln!("usage: investor-mcp models set-model <muse|xai|perplexity> <model-id>");
+                eprintln!("usage: investor-mcp models set-model <muse|xai|perplexity|opencode> <model-id>");
                 return 2;
             };
             match models::set_model(&cfg, p, m) {
@@ -1229,7 +1233,9 @@ fn cmd_models(rest: &[String]) -> i32 {
         }
         "set-base" => {
             let (Some(p), Some(b)) = (rest.get(1), rest.get(2)) else {
-                eprintln!("usage: investor-mcp models set-base <muse|xai|perplexity> <base-url>");
+                eprintln!(
+                    "usage: investor-mcp models set-base <muse|xai|perplexity|opencode> <base-url>"
+                );
                 return 2;
             };
             match models::set_base(&cfg, p, b) {
@@ -1588,7 +1594,7 @@ fn cmd_ask(rest: &[String]) -> i32 {
     }
     let question = words.join(" ").trim().to_string();
     if question.is_empty() {
-        eprintln!("usage: investor-mcp ask <question...> [--models muse,xai,perplexity] [--no-web] [--no-context] [--json]");
+        eprintln!("usage: investor-mcp ask <question...> [--models muse,xai,perplexity,opencode] [--no-web] [--no-context] [--json]");
         return 2;
     }
     let cfg = Config::from_env();

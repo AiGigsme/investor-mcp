@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.8.2 — 2026-12-28
+
+**OpenCode Go provider + DeepSeek V4.1 Flash** (`opencode`, default model
+`deepseek-v4.1-flash`) so you can use an OpenCode API key in the app.
+
+- New provider row **OpenCode Go** (`opencode`; aliases `opencode-go`, `oc-go`) using the
+  OpenAI-compatible Go API `https://opencode.ai/inference/go/openai/v1`. Key envs:
+  `OPENCODE_API_KEY` / `OPENCODE_GO_API_KEY` (or save in **🔑 Models & keys**).
+  Base/model overrides: `INVESTOR_OPENCODE_BASE`, `INVESTOR_OPENCODE_MODEL`,
+  `investor-mcp models set-model opencode deepseek-v4-pro` (other Go models work too).
+- Requests identify as `investor-mcp` and send the required stable
+  `x-opencode-session` header; `chat_recent` now supports per-provider extra headers
+  (`HttpClient::post_json_bearer_headers`).
+- OpenCode Go joins the blind second-opinion panel when its key is saved (majority rule:
+  at least 2 AVOID and a majority of answered reviewers); AI research, ask, strategy,
+  trade check/ideas and the automatic Trade Mind all include it when configured.
+- Models status now shows 4 providers; dashboard header dot shows `(3/4 ready)` yellow
+  until the OpenCode key is added, `(4/4 ready)` green when all four are saved.
+- Docs/help/resources updated. Tests: 114 unit + 33 integration (147 total); new
+  `opencode_go_provider_uses_session_header_and_deepseek_model` verifies key/base/model
+  status, the fake Go API rejects a missing `x-opencode-session`, alias + model override
+  and research with only OpenCode configured.
+- Note: OpenCode Go is intended for coding-agent traffic (check its terms for market
+  research). The existing OpenCode CLI login credential on this machine was rejected as
+  a direct API key (HTTP 401); add a Console personal/service-account API key instead.
+
 ## 0.8.1 — 2026-12-28
 
 **Status dots in the dashboard header** — green = all live/connected, yellow = partial or

@@ -248,7 +248,7 @@ dependencies = [
 
 [[package]]
 name = "investor-mcp"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "serde",
  "serde_json",

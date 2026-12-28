@@ -96,8 +96,8 @@ Strategy-page header buttons show colored dots: green = all live/connected, yell
 partial or some issue, red = not connected/unavailable (hover for the reason).
 **Live status** = all plays have live prices; **Robinhood** = `Connect Robinhood` (red)
 → `Robinhood · Connected` (green; yellow while sign-in is pending, token refreshes,
-tools load, or the endpoint is unreachable); **Models & keys** = `(3/3 ready)` green,
-some ready yellow, none red — after **Test all connections** it shows `(N/3 live)`.
+tools load, or the endpoint is unreachable); **Models & keys** = `(4/4 ready)` green,
+some ready yellow, none red — after **Test all connections** it shows `(N/4 live)`.
 
 ## Optional AI research: Muse 1.1, xAI, Perplexity (see resource `investor://models`)
 The 7 Plays work without any AI keys. To add model research:
@@ -227,7 +227,7 @@ entered, so read the branch that applies to you.
   markets; the plan never places orders, real or otherwise.
 "#;
 
-pub const MODELS: &str = r#"# AI research models (optional): Muse 1.1, xAI, Perplexity
+pub const MODELS: &str = r#"# AI research models (optional): Muse 1.1, xAI, Perplexity, OpenCode Go
 
 Add models to research the 7 Plays slate or propose new swing-trading strategies.
 The 7 Plays, review, dashboard and paper trading work **without any AI keys**; AI is an
@@ -239,10 +239,11 @@ optional research layer. Keys are never printed, logged or returned through MCP.
 | `muse` | `muse-ember-1.1` (Muse 1.1 / Meta) | https://api.meta.ai/v1 | `MUSE_API_KEY`, `MODEL_API_KEY`, `META_API_KEY` | model knowledge only |
 | `xai` | `grok-4.20-0309-reasoning` (xAI Grok) | https://api.x.ai/v1 | `XAI_API_KEY`, `GROK_API_KEY` | model knowledge only — legacy `search_parameters` Live Search is deprecated by xAI (HTTP 410) and is not sent |
 | `perplexity` | `fast` (Agent API effort level) | https://api.perplexity.ai | `PERPLEXITY_API_KEY` | built-in live web search + citations |
+| `opencode` | `deepseek-v4.1-flash` (OpenCode Go) | https://opencode.ai/inference/go/openai/v1 | `OPENCODE_API_KEY`, `OPENCODE_GO_API_KEY` | model knowledge only (OpenAI-compatible chat; sends the required `x-opencode-session` header). OpenCode Go is intended for coding-agent traffic — check its terms before using it for market research |
 
-Aliases accepted: `meta`/`meta-ai`/`muse-1.1` → `muse`; `grok`/`x-ai` → `xai`; `pplx`/`sonar` → `perplexity`.
+Aliases accepted: `meta`/`meta-ai`/`muse-1.1` → `muse`; `grok`/`x-ai` → `xai`; `pplx`/`sonar` → `perplexity`; `opencode`/`opencode-go` → `opencode`.
 Override models with `investor-mcp models set-model <provider> <model>` or
-`INVESTOR_<MUSE|XAI|PERPLEXITY>_MODEL`; override bases with
+`INVESTOR_<MUSE|XAI|PERPLEXITY|OPENCODE>_MODEL`; override bases with
 `investor-mcp models set-base <provider> <url>` or `INVESTOR_<...>_BASE`.
 Model/base env vars beat the files in `~/.investor-mcp/` (`models.json`). Key env vars
 beat the stored key (`secrets.json`, owner-only 0600).
@@ -251,7 +252,7 @@ beat the stored key (`secrets.json`, owner-only 0600).
 **In-app (easiest):** run `investor-mcp dashboard --open`, click **🔑 Models & keys** (it
 opens automatically when no provider has a key). Each provider has its own clearly
 labelled row — **Muse 1.1 (Meta)** / `muse`, **xAI (Grok)** / `xai`, **Perplexity**
-/ `perplexity` — with its own password field, a key-format hint, **Save key**, **Test**,
+/ `perplexity`, **OpenCode Go** / `opencode` — with its own password field, a key-format hint, **Save key**, **Test**,
 **Test all connections**, **Save model** and **Remove saved**. Saved keys are written to
 `secrets.json` (0600) and never shown again; the panel only shows "Configured · saved on
 this computer" or "Configured · env:NAME".

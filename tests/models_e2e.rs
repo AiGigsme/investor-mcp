@@ -14,6 +14,7 @@ const SECRET_XAI: &str = "sk-test-xai-secret-0001";
 const SECRET_PPLX: &str = "pplx-test-secret-0002";
 const SECRET_MUSE: &str = "muse-test-secret-0003";
 const SECRET_ENV: &str = "sk-env-xai-secret-9999";
+const SECRET_OPENCODE: &str = "oc-test-secret-0004";
 
 fn secrets_absent(text: &str) {
     for s in [SECRET_XAI, SECRET_PPLX, SECRET_MUSE, SECRET_ENV] {
@@ -59,15 +60,15 @@ fn models_key_management_status_and_no_secret_leaks() {
         })
         .collect();
 
-    // Fresh home: all three providers listed, none configured, no network needed.
+    // Fresh home: all four providers listed, none configured, no network needed.
     let st = run_json(&["models", "--json"], &env, None);
     let providers = st["providers"].as_array().unwrap();
-    assert_eq!(providers.len(), 3);
+    assert_eq!(providers.len(), 4);
     let ids: Vec<&str> = providers
         .iter()
         .map(|p| p["id"].as_str().unwrap())
         .collect();
-    assert_eq!(ids, vec!["muse", "xai", "perplexity"]);
+    assert_eq!(ids, vec!["muse", "xai", "perplexity", "opencode"]);
     let by: HashMap<&str, &Value> = providers
         .iter()
         .map(|p| (p["id"].as_str().unwrap(), p))
@@ -79,6 +80,16 @@ fn models_key_management_status_and_no_secret_leaks() {
     assert_eq!(by["xai"]["base_url"], "https://api.x.ai/v1");
     assert_eq!(by["perplexity"]["model"], "fast");
     assert_eq!(by["perplexity"]["base_url"], "https://api.perplexity.ai");
+    assert_eq!(by["opencode"]["name"], "OpenCode Go");
+    assert_eq!(by["opencode"]["model"], "deepseek-v4.1-flash");
+    assert_eq!(
+        by["opencode"]["base_url"],
+        "https://opencode.ai/inference/go/openai/v1"
+    );
+    assert!(by["opencode"]["key_hint"]
+        .as_str()
+        .unwrap()
+        .contains("OpenCode"));
     for p in providers {
         assert_eq!(p["key_configured"], false);
         assert!(p["key_source"].is_null());
@@ -97,6 +108,7 @@ fn models_key_management_status_and_no_secret_leaks() {
     assert!(err.contains("models set-key perplexity"));
     assert!(err.contains("models set-key xai"));
     assert!(err.contains("models set-key muse"));
+    assert!(err.contains("models set-key opencode"));
 
     // Save a key via stdin (never echoed).
     let (code, out, err) = run_bin(
@@ -700,10 +712,13 @@ fn ask_and_strategy_cli_and_mcp_tools() {
     assert_eq!(lm["isError"], false);
     let lms = &lm["structuredContent"];
     assert_eq!(lms["configured"], json!(["muse", "xai", "perplexity"]));
-    assert_eq!(lms["providers"].as_array().unwrap().len(), 3);
+    assert_eq!(lms["providers"].as_array().unwrap().len(), 4);
     assert_eq!(lms["providers"][0]["key_source"], "env:MODEL_API_KEY");
     assert!(lms["providers"][1]["key_source"] == "env:XAI_API_KEY");
     assert_eq!(lms["providers"][2]["key_source"], "env:PERPLEXITY_API_KEY");
+    assert_eq!(lms["providers"][3]["id"], "opencode");
+    assert_eq!(lms["providers"][3]["key_configured"], false);
+    assert_eq!(lms["providers"][3]["model"], "deepseek-v4.1-flash");
 
     // research_playbook fresh (3 calls), cached (0), subset refresh (1).
     let r1 = &by_id[&4]["result"];
@@ -923,7 +938,7 @@ fn dashboard_key_panel_saves_keys_clearly_tests_and_removes() {
     let st: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(st["configured"], json!([]));
     let providers = st["providers"].as_array().unwrap();
-    assert_eq!(providers.len(), 3);
+    assert_eq!(providers.len(), 4);
     let by: HashMap<&str, &Value> = providers
         .iter()
         .map(|p| (p["id"].as_str().unwrap(), p))
@@ -1054,8 +1069,12 @@ fn dashboard_key_panel_saves_keys_clearly_tests_and_removes() {
     assert_eq!(chat_calls(&fake) - before, 3);
     secrets_absent(&raw);
     let results = v["results"].as_array().unwrap();
-    assert_eq!(results.len(), 3);
+    assert_eq!(results.len(), 4);
     for r in results {
+        if r["provider"] == "opencode" {
+            assert_eq!(r["configured"], false, "{r}");
+            continue;
+        }
         assert_eq!(r["configured"], true, "{r}");
         assert_eq!(r["ok"], true, "{r}");
         assert!(r["reply"].as_str().unwrap().contains("ANSWER"));
@@ -1125,4 +1144,86 @@ fn dashboard_key_panel_saves_keys_clearly_tests_and_removes() {
 
     let _ = child.kill();
     let _ = child.wait();
+}
+
+#[test]
+fn opencode_go_provider_uses_session_header_and_deepseek_model() {
+    let fake = FakeServer::start(market_router());
+    let dir = tempdir().unwrap();
+    let mut env = fake.env(dir.path());
+    env.push(("OPENCODE_API_KEY".into(), SECRET_OPENCODE.into()));
+    env.push((
+        "INVESTOR_OPENCODE_BASE".into(),
+        format!("{}/inference/go/openai/v1", fake.base),
+    ));
+    env.push(("INVESTOR_TRADE_MIND_AI".into(), "0".into()));
+
+    // Status shows the OpenCode Go default model/base without needing a call.
+    let (code, out, err) = run_bin(&["models", "--json"], &env, None);
+    assert_eq!(code, 0, "{err}");
+    assert!(!out.contains(SECRET_OPENCODE) && !err.contains(SECRET_OPENCODE));
+    let st: Value = serde_json::from_str(&out).unwrap();
+    let oc = st["providers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == "opencode")
+        .unwrap();
+    assert_eq!(oc["model"], "deepseek-v4.1-flash");
+    assert_eq!(oc["key_configured"], true);
+    assert_eq!(oc["key_source"], "env:OPENCODE_API_KEY");
+    assert_eq!(
+        oc["base_url"],
+        format!("{}/inference/go/openai/v1", fake.base)
+    );
+    assert_eq!(st["configured"], json!(["opencode"]));
+
+    // Connectivity test calls the OpenAI-compatible Go path; the fake server
+    // rejects the request unless x-opencode-session was sent.
+    let before = chat_calls(&fake);
+    let (code, out, err) = run_bin(&["models", "test", "opencode", "--json"], &env, None);
+    assert_eq!(code, 0, "{err}");
+    assert!(!out.contains(SECRET_OPENCODE) && !err.contains(SECRET_OPENCODE));
+    let test: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(test["results"][0]["provider"], "opencode");
+    assert_eq!(test["results"][0]["name"], "OpenCode Go");
+    assert_eq!(test["results"][0]["model"], "deepseek-v4.1-flash");
+    assert_eq!(test["results"][0]["ok"], true);
+    assert!(test["results"][0]["reply"]
+        .as_str()
+        .unwrap()
+        .contains("ANSWER"));
+    assert_eq!(chat_calls(&fake), before + 1);
+
+    // Alias + model override work (deepseek-v4-pro is another Go model).
+    let (code, out, err) = run_bin(
+        &["models", "set-model", "opencode-go", "deepseek-v4-pro"],
+        &env,
+        None,
+    );
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("deepseek-v4-pro"), "{out}");
+    let st = run_json(&["models", "--json"], &env, None);
+    let oc = st["providers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == "opencode")
+        .unwrap();
+    assert_eq!(oc["model"], "deepseek-v4-pro");
+    let (code, out, _) = run_bin(&["models", "test", "opencode", "--json"], &env, None);
+    assert_eq!(code, 0);
+    let test: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(test["results"][0]["model"], "deepseek-v4-pro");
+
+    // Research with only the OpenCode provider works end-to-end.
+    let before = chat_calls(&fake);
+    let r = run_json(&["research", "--models", "opencode", "--json"], &env, None);
+    assert_eq!(r["providers_requested"], json!(["opencode"]));
+    assert_eq!(r["models"].as_array().unwrap().len(), 1);
+    assert_eq!(r["models"][0]["provider"], "opencode");
+    assert_eq!(r["models"][0]["ok"], true);
+    assert!(chat_calls(&fake) > before);
+    let out = r.to_string();
+    assert!(!out.contains(SECRET_OPENCODE));
 }

@@ -122,15 +122,25 @@ impl HttpClient {
         bearer: &str,
         body: &str,
     ) -> Result<HttpResponse, String> {
-        let auth = format!("Bearer {bearer}");
-        let req = self
-            .agent
-            .post(url)
-            .set("Accept", "application/json")
-            .set("Content-Type", "application/json")
-            .set("Authorization", &auth);
-        let result = req.send_string(body);
-        self.marshal(url, result)
+        self.post_json_bearer_headers(url, bearer, body, &[])
+    }
+
+    /// POST JSON with an Authorization: Bearer header and extra request
+    /// headers (for providers that require e.g. `x-opencode-session`).
+    pub fn post_json_bearer_headers(
+        &self,
+        url: &str,
+        bearer: &str,
+        body: &str,
+        extra: &[(String, String)],
+    ) -> Result<HttpResponse, String> {
+        let mut headers = vec![
+            ("Accept".into(), "application/json".into()),
+            ("Content-Type".into(), "application/json".into()),
+            ("Authorization".into(), format!("Bearer {bearer}")),
+        ];
+        headers.extend(extra.iter().cloned());
+        self.request_with_headers("POST", url, &headers, Some(body))
     }
 
     /// Raw request with arbitrary headers (used for OAuth + hosted MCP
