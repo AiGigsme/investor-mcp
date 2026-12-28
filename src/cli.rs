@@ -37,6 +37,7 @@ USAGE:
                                              Mind Move slate: daily LLM/mind-map idea, reviewed for a 24h cycle
     investor-mcp check \"R\"                     Ask which strategies line up on a ticker; rules,
                                              its own history and AI take a crack at it
+                                             (saved locally; review past runs via dashboard History)
     investor-mcp check \"buy 50 AAPL at 190, sell at 192.50, stop 188.75\"
                        [--account N] [--risk PCT] [--no-ai] [--json]
                                              Judge your specific trade: rules, its own history, live news
@@ -48,7 +49,7 @@ USAGE:
     investor-mcp dashboard [--port 8787] [--open] [--refresh]
                                              Local app on 127.0.0.1: 7 Plays, Daily Mover, Ride & Sell, Smalls,
                                              Mind Move, Summary, AI keys and Connect Robinhood
-    investor-mcp models [--json]             List optional AI providers: Muse 1.1, xAI, Perplexity
+    investor-mcp models [--json]             List optional AI providers: Muse 1.1, xAI, Perplexity, OpenCode Go
     investor-mcp models set-key <provider> [--stdin]
                                              Save an API key (hidden prompt; never printed) to secrets.json
                                              (or use 🔑 Models & keys inside `investor-mcp dashboard`)
@@ -103,9 +104,12 @@ ENVIRONMENT:
     INVESTOR_ROBINHOOD_MCP_URL Default https://agent.robinhood.com/mcp/trading
     INVESTOR_GAMMA_BASE / INVESTOR_CLOB_BASE / INVESTOR_KALSHI_BASE
     INVESTOR_STOCKTWITS_BASE / INVESTOR_GOOGLE_NEWS_BASE   (mostly for testing)
-    XAI_API_KEY / PERPLEXITY_API_KEY / MUSE_API_KEY (or MODEL_API_KEY)   optional AI keys; env wins over secrets.json
-    INVESTOR_XAI_MODEL / INVESTOR_PERPLEXITY_MODEL / INVESTOR_MUSE_MODEL   override model ids
-    INVESTOR_XAI_BASE / INVESTOR_PERPLEXITY_BASE / INVESTOR_MUSE_BASE       override API base URLs
+    XAI_API_KEY / PERPLEXITY_API_KEY / MUSE_API_KEY (or MODEL_API_KEY) / OPENCODE_API_KEY (or OPENCODE_GO_API_KEY)
+                                             optional AI keys; env wins over secrets.json
+    INVESTOR_XAI_MODEL / INVESTOR_PERPLEXITY_MODEL / INVESTOR_MUSE_MODEL / INVESTOR_OPENCODE_MODEL
+                                             override model ids
+    INVESTOR_XAI_BASE / INVESTOR_PERPLEXITY_BASE / INVESTOR_MUSE_BASE / INVESTOR_OPENCODE_BASE
+                                             override API base URLs
 
 AI providers (optional, for research on the 7 plays and asking for new strategies):
     Muse 1.1 (Meta)   default model muse-ember-1.1

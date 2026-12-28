@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.10.4 — 2026-12-28
+
+**Documentation, help text and metadata sync** for all features shipped through 0.10.3
+(no trading behavior change):
+- README: accurate `/intelligence` visual-guidance statuses (including red ✗ NOT LIVE
+  NOW), dashboard tab list, Robinhood coverage wording, `investor://strategies` resource
+  description, local-state files (`trade_check_history.json`, trading state/log, saved
+  slates), live-verified trading note (no live orders; fake-MCP verified + read-only
+  live status), project layout (`src/history.rs`, `src/trading.rs`), and expanded unit/
+  integration test coverage text.
+- MCP resources (`src/guide.rs`): strategy/models/Robinhood resource titles and
+  descriptions now cover Smalls, Mind Move, OpenCode Go, ticker-only `trade_check`,
+  History, visual guidance and the approval-gated AI Stock Manager; guide dashboard pages
+  and OpenCode setup updated.
+- CLI help: OpenCode Go provider/env vars, History note for `investor-mcp check "R"`;
+  missing-key message lists `OPENCODE_GO_API_KEY`; MCP server instructions mention
+  ticker-only `trade_check`, history and visual guidance.
+- GitHub repo description updated; tests unchanged: 128 unit + 39 integration (167 total).
+
 ## 0.10.3 — 2026-12-28
 
 - **Visual guidance in Check a trade results**: the `/intelligence` result card now

@@ -103,7 +103,9 @@ example, management plan, hard exit) and one shadow-performance ledger:
   factor, best/worst R and hypothetical account P&L at 1% risk per play. This is
   hypothetical simulation of the plans, not your fills and not investment advice.
 - Dashboard pages: `/` (7 Plays), `/daily-mover`, `/ride-sell`, `/smalls`, `/mind-move`,
-  `/summary`, with nav links and a shadow-performance panel on each strategy page.
+  `/intelligence` (Check a trade + History + visual guidance + knowledge map), `/summary`
+  and `/robinhood` (approval-gated AI Stock Manager + in-app OAuth), with nav links and a
+  shadow-performance panel on each strategy page.
 
 ## Dashboard status dots
 Strategy-page header buttons show colored dots: green = all live/connected, yellow =
@@ -113,10 +115,10 @@ partial or some issue, red = not connected/unavailable (hover for the reason).
 tools load, or the endpoint is unreachable); **Models & keys** = `(4/4 ready)` green,
 some ready yellow, none red — after **Test all connections** it shows `(N/4 live)`.
 
-## Optional AI research: Muse 1.1, xAI, Perplexity (see resource `investor://models`)
+## Optional AI research: Muse 1.1, xAI, Perplexity, OpenCode Go (see resource `investor://models`)
 The 7 Plays work without any AI keys. To add model research:
 1. Add a key once (hidden prompt, stored owner-only; never printed): `investor-mcp models set-key perplexity`
-   (or `xai`, `muse`), then `investor-mcp models test`.
+   (or `xai`, `muse`, `opencode`), then `investor-mcp models test`.
 2. Research the seven plays: `investor-mcp research` (or the dashboard's **✦ AI research**
    button, or MCP `research_playbook`). Each model returns per-play CONFIRM / CAUTION /
    AVOID verdicts, confidence, risks, catalysts/news, an overall take and one new strategy
@@ -453,8 +455,8 @@ trades.
   metadata without authenticating.
 
 ## In-app connection (no Claude Code needed)
-Click **🦅 Connect Robinhood** in the local dashboard (7 Plays, Daily Mover or Ride &
-Sell pages) and press **Sign in with Robinhood**. investor-mcp performs the OAuth 2.1
+Click **🦅 Connect Robinhood** in the local dashboard (on any strategy page: 7 Plays,
+Daily Mover, Ride & Sell, Smalls or Mind Move) and press **Sign in with Robinhood**. investor-mcp performs the OAuth 2.1
 + PKCE flow itself: it opens Robinhood's OAuth page in your browser, receives the
 loopback callback on 127.0.0.1, exchanges the code, stores tokens owner-only (0600) in
 `~/.investor-mcp/site_tokens.json`, refreshes them automatically, and lists the
@@ -605,11 +607,14 @@ size when available (else $10,000); set `INVESTOR_ACCOUNT_SIZE` to override.
   builds a live-data candidate plan and lets the AI trade mind take a crack; with entry,
   target and stop it judges that specific long trade. Every completed check is saved
   owner-only in `$INVESTOR_MCP_HOME/trade_check_history.json` (newest 50), and the
-  dashboard's **History** button reopens past runs from disk without new AI/network calls.
+  dashboard's **History** button reopens past runs from disk without new AI/network calls
+  (`GET /api/trade-check/history`, `POST /api/trade-check/history/get`).
   Results show visual guidance: colored GO/ADJUST/NO_GO block, per-provider AI tiles
   (✓ CONFIRM / ! CAUTION / ✗ AVOID / – not checked), strategy lineup blocks with score
-  bars, and matching green/amber/red coloring on the knowledge-map strategy nodes. `trade_ideas` finds live setups for a
-  dollar move; `trading_knowledge` returns the sourced rules behind both.
+  bars (✓ LINES UP / ! CAUTION / ✗ NO / ✗ NOT LIVE NOW), and matching green/amber/red
+  coloring on the knowledge-map strategy nodes.
+- `trade_ideas` finds live setups for a dollar move; `trading_knowledge` returns the
+  sourced rules behind both.
 - Verdicts: GO, ADJUST, NO_GO. Rules and price history decide; Perplexity can only lower one.
 - Report failed and unknown checks to the user, not just the verdict. No ideas is a valid answer.
 "#;
@@ -633,15 +638,15 @@ pub fn resource_list() -> Value {
         {
             "uri": "investor://strategies",
             "name": "strategies",
-            "title": "Daily Mover, Ride & Sell & Strategy Summary",
-            "description": "The Daily Mover and Ride & Sell strategy rules, eligibility, exit timing, shadow-performance ledger and summary metrics.",
+            "title": "Daily Mover, Ride & Sell, Smalls, Mind Move & Strategy Summary",
+            "description": "Daily Mover, Ride & Sell, Smalls and Mind Move rules, eligibility, exit timing, shadow-performance ledger and summary metrics.",
             "mimeType": "text/markdown"
         },
         {
             "uri": "investor://models",
             "name": "models",
-            "title": "AI Research Models (Muse 1.1, xAI, Perplexity)",
-            "description": "Optional AI providers: keys, research on the 7 Plays, ask, new strategy proposals, caching and privacy.",
+            "title": "AI Research Models (Muse 1.1, xAI, Perplexity, OpenCode Go)",
+            "description": "Optional AI providers: keys, research on the 7 Plays, ask, new strategy proposals, Mind Move picks, caching and privacy.",
             "mimeType": "text/markdown"
         },
         {
@@ -655,7 +660,7 @@ pub fn resource_list() -> Value {
             "uri": "investor://robinhood",
             "name": "robinhood",
             "title": "Robinhood Connection Notes",
-            "description": "Public data vs official Robinhood Trading MCP (OAuth, human approval, agentic account isolation).",
+            "description": "Public data vs official Robinhood Trading MCP (OAuth, human approval, agentic account isolation) and the dashboard's approval-gated AI Stock Manager.",
             "mimeType": "text/markdown"
         }
     ])

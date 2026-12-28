@@ -781,7 +781,7 @@ pub fn select_providers(
                 .collect();
             if configured.is_empty() {
                 return Err(
-                    "No AI model providers are configured. Add at least one key:\n  investor-mcp models set-key perplexity\n  investor-mcp models set-key xai\n  investor-mcp models set-key muse\n  investor-mcp models set-key opencode\n(or export PERPLEXITY_API_KEY / XAI_API_KEY / MUSE_API_KEY / OPENCODE_API_KEY) then check with `investor-mcp models`."
+                    "No AI model providers are configured. Add at least one key:\n  investor-mcp models set-key perplexity\n  investor-mcp models set-key xai\n  investor-mcp models set-key muse\n  investor-mcp models set-key opencode\n(or export PERPLEXITY_API_KEY / XAI_API_KEY / MUSE_API_KEY / OPENCODE_API_KEY / OPENCODE_GO_API_KEY) then check with `investor-mcp models`."
                         .into(),
                 );
             }
