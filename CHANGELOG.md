@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.9.1 — 2026-12-28
+
+- **Fixed `/robinhood` stuck on "Loading…"**: a JavaScript syntax error in the new
+  AI Stock Manager switch markup (`Require my approval` row) stopped the page script
+  before it fetched accounts/trading status, so the switches and trading panel never
+  rendered. Rewrote the row with a precomputed `approvalNote` string; both switches,
+  readiness warnings, proposals and the manual order ticket now render correctly.
+  The other strategy tabs were unaffected and their green dots (live prices, Robinhood
+  connected, 4/4 model keys) were accurate.
+- Added `embedded_dashboard_scripts_parse_when_node_is_available` — runs `node --check`
+  on the generated `/robinhood` and strategy-page inline scripts in tests when Node is
+  available (Node is present on CI runners). Tests: 122 unit + 35 integration (157).
+- Live-verified with headless Chrome: `/robinhood` renders **AI Stock Manager: OFF**,
+  **Require my approval: ON**, the readiness notice (Robinhood human approval OFF),
+  no-proposal state and the manual ticket. Switches remained on safe defaults; no real
+  orders were placed.
+
 ## 0.9.0 — 2026-12-28
 
 **Approval-gated AI Stock Manager + equity order ticket** on `/robinhood`, with two

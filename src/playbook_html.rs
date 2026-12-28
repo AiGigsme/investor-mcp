@@ -2506,9 +2506,14 @@ pub fn render_robinhood_page(dashboard: bool) -> String {
   function renderTrading(){
     var t=__trade||{}; var active=!!t.active; var req=t.require_approval!==false; var approval=t.approval_required;
     var html='<h2 class="rh-sec-title" id="trading">AI stock manager &amp; orders — you are in control</h2><p class="rh-sec-sub">Two switches: turn the <b>AI Stock Manager</b> ON/OFF, and choose whether it must have <b>your approval</b>. Equity buys/sells only. Nothing operates unless you switch the manager ON; with Require my approval ON, manager proposals wait in this app for your Approve and Robinhood must also require human approval. With Require my approval OFF, the manager may submit without asking you here.</p>';
+    var approvalNote = req
+      ? 'Manager proposals wait for your Approve here. Robinhood human trade approval must be ON in the Robinhood app, so each order also waits for you there.'
+      : '<b style="color:var(--red)">Autonomous mode:</b> the manager may submit orders WITHOUT asking you here. ' + (approval===true
+          ? 'Robinhood human approval is still ON, so orders wait in the Robinhood app.'
+          : (approval===false ? 'Robinhood human approval is OFF too — orders can execute immediately.' : ''));
     html+='<div class="rh-switch-row">';
     html+='<div class="rh-switch '+(active?'on':'')+'"><button type="button" class="rh-toggle '+(active?'on':'')+'" id="rh-manager-toggle" aria-label="AI Stock Manager switch" aria-pressed="'+(active?'true':'false')+'" onclick="rhToggleManager()"></button><div><b>AI Stock Manager: '+(active?'ON':'OFF')+'</b><div class="rh-cov-meta">Default OFF. When ON, it checks today\'s saved GO plays (grade A/B) and either queues proposals or submits according to the approval switch. Background check every 20s while the dashboard is open.</div></div></div>';
-    html+='<div class="rh-switch danger '+(req?'on':'')+'"><button type="button" class="rh-toggle danger '+(req?'on':'')+'" id="rh-approval-toggle" aria-label="Require my approval switch" aria-pressed="'+(req?'true':'false')+'" onclick="rhToggleApproval()"></button><div><b>Require my approval: '+(req?'ON':'OFF')+'</b><div class="rh-cov-meta">'+(req?'Manager proposals wait for your Approve here. Robinhood human trade approval must be ON in the Robinhood app, so each order also waits for you there.':'<b style="color:var(--red)">Autonomous mode:</b> the manager may submit orders WITHOUT asking you here. '+(approval===true?'Robinhood human approval is still ON, so orders wait in the Robinhood app.':(approval===false?'Robinhood human approval is OFF too — orders can execute immediately.':''))+'</div></div></div>';
+    html+='<div class="rh-switch danger '+(req?'on':'')+'"><button type="button" class="rh-toggle danger '+(req?'on':'')+'" id="rh-approval-toggle" aria-label="Require my approval switch" aria-pressed="'+(req?'true':'false')+'" onclick="rhToggleApproval()"></button><div><b>Require my approval: '+(req?'ON':'OFF')+'</b><div class="rh-cov-meta">'+approvalNote+'</div></div></div>';
     html+='</div>';
     if(t.reasons && t.reasons.length) html+='<div class="banner amber" style="margin-top:8px"><b>Not ready:</b> '+t.reasons.map(esc).join(' · ')+'</div>';
     if(t.warnings && t.warnings.length) html+='<div class="banner amber" style="margin-top:8px"><b>Warnings:</b> '+t.warnings.map(esc).join(' · ')+'</div>';
@@ -2566,7 +2571,7 @@ pub fn render_robinhood_page(dashboard: bool) -> String {
     // Signed in view.
     html+='<div class="key-controls" style="margin-top:4px"><button type="button" onclick="rhRefreshTools()">↻ Refresh tools</button><button type="button" onclick="rhLogout()">Sign out</button><span class="key-hint" style="margin:0">Connected via Robinhood Trading MCP · snapshot '+esc(o.generated_at_et||'')+(site.tools_fetched_at?(' · tools listed '+esc(site.tools_fetched_at)):'')+'</span></div>';
     if(o.warnings && o.warnings.length){ html+='<div class="banner amber" style="margin-top:10px"><b>Partial data:</b> '+o.warnings.map(esc).join(' · ')+'</div>'; }
-    html+='<h2 class="rh-sec-title">Accounts &amp; balances</h2><p class="rh-sec-sub">Read-only snapshot from the Robinhood MCP (`get_accounts`, `get_portfolio`, `get_equity_positions`, approval tools). Nothing here can move money or place trades. Account numbers are masked.</p>';
+    html+='<h2 class="rh-sec-title">Accounts &amp; balances</h2><p class="rh-sec-sub">Read-only snapshot from the Robinhood MCP (`get_accounts`, `get_portfolio`, `get_equity_positions`, approval tools). Equity orders are handled by the approval-gated AI Stock Manager panel below. Account numbers are masked.</p>';
     html+=renderAccounts(o);
     html+='<h2 class="rh-sec-title">Open equity positions</h2><p class="rh-sec-sub">Shares held in your connected accounts, marked with real-time Robinhood MCP quotes when available.</p>';
     html+=renderPositions(o);
@@ -2667,6 +2672,58 @@ mod tests {
         let m0 = g.models(0, 4);
         assert_eq!(m0.models.tone, "red");
         assert_eq!(m0.models.label, "(0/4 ready)");
+    }
+
+    #[test]
+    fn embedded_dashboard_scripts_parse_when_node_is_available() {
+        // A JS syntax slip in an inline script previously left /robinhood
+        // stuck on its loading placeholder. Check generated scripts with
+        // `node --check` when Node is installed (it is on CI runners).
+        if std::process::Command::new("node")
+            .arg("--version")
+            .output()
+            .map(|o| !o.status.success())
+            .unwrap_or(true)
+        {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let pb = page(1);
+        let rv = json!({"plays": [{"current_price": 10.0, "status": "IN_SCHEDULE"}]});
+        let links = dashboard_links();
+        let opts = PageOptions {
+            dashboard: true,
+            badge: "7 PLAYS",
+            h1_html: "Test",
+            lede: "Test lede",
+            nav_active: "seven_plays",
+            links: Some(&links),
+            performance: None,
+            status: None,
+        };
+        let pages = [
+            ("robinhood", render_robinhood_page(true)),
+            ("strategy", render_strategy_page(&pb, &rv, None, &opts)),
+        ];
+        for (name, html) in pages {
+            let script = html
+                .rsplit_once("<script>")
+                .and_then(|(_, rest)| rest.split_once("</script>"))
+                .map(|(js, _)| js)
+                .unwrap_or_else(|| panic!("{name} page has no inline script"));
+            let path = dir.path().join(format!("{name}.js"));
+            std::fs::write(&path, script).unwrap();
+            let out = std::process::Command::new("node")
+                .arg("--check")
+                .arg(&path)
+                .output()
+                .expect("run node --check");
+            assert!(
+                out.status.success(),
+                "{name} inline JS syntax error:\n{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
     }
 
     #[test]
