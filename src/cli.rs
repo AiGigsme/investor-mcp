@@ -35,9 +35,11 @@ USAGE:
                                              Smalls slate: $1–$5 stocks, max $50 risk / $100 per play, 24h cycle
     investor-mcp mind-move [--refresh] [--json] [--open]
                                              Mind Move slate: daily LLM/mind-map idea, reviewed for a 24h cycle
+    investor-mcp check \"R\"                     Ask which strategies line up on a ticker; rules,
+                                             its own history and AI take a crack at it
     investor-mcp check \"buy 50 AAPL at 190, sell at 192.50, stop 188.75\"
                        [--account N] [--risk PCT] [--no-ai] [--json]
-                                             Judge your trade: rules, its own history, live news
+                                             Judge your specific trade: rules, its own history, live news
     investor-mcp ideas [--min 1] [--max 3] [--hold 3] [--symbols A,B] [--account N] [--risk PCT]
                        [--max-price N]                        [--top 3] [--no-ai] [--json]
                                              Find swing trades that fit a $ move and tested well
@@ -653,7 +655,7 @@ fn cmd_check(rest: &[String]) -> i32 {
     let args = split_flags(rest, &["--account", "--risk"], &["--no-ai", "--json"]).and_then(
         |(flags, words)| {
             if words.is_empty() {
-                return Err("describe the trade, for example: investor-mcp check \"buy 50 AAPL at 190, sell at 192.50, stop 188.75\"".into());
+                return Err("enter a ticker or describe the trade, for example: investor-mcp check \"R\" or investor-mcp check \"buy 50 AAPL at 190, sell at 192.50, stop 188.75\"".into());
             }
             Ok((
                 json!({
@@ -753,6 +755,38 @@ fn print_plan(p: &Value) {
 fn print_trade(v: &Value) {
     let text = |x: &Value| x.as_str().unwrap_or("").to_string();
     println!("\n{}", text(&v["headline"]));
+    if v["mode"] == "symbol_scan" {
+        for s in v["strategies"].as_array().into_iter().flatten() {
+            let tag = if s["lines_up"] == true {
+                "LINES UP"
+            } else if s["active"] == true {
+                "active, not confirmed"
+            } else {
+                "not live now"
+            };
+            println!(
+                "  Strategy · {} — {} · verdict {} ({}). {}",
+                text(&s["label"]),
+                tag,
+                text(&s["verdict"]),
+                s["score"],
+                text(&s["summary"])
+            );
+        }
+        for p in v["saved_plays"].as_array().into_iter().flatten() {
+            println!(
+                "  Saved slate: {} · {} · grade {} · mind {} — entry {}, stop {}, T1 {}, exit {}",
+                text(&p["strategy_name"]),
+                text(&p["style"]),
+                text(&p["grade"]),
+                text(&p["mind_verdict"]),
+                p["entry"],
+                p["stop"],
+                p["target_1"],
+                text(&p["exit_by"])
+            );
+        }
+    }
     print_plan(&v["plan"]);
     println!("  {}", text(&v["evidence_text"]));
     if v["strategy"].is_object() {

@@ -230,6 +230,164 @@ pub fn parse_idea(text: &str) -> Result<TradeIdea, String> {
     })
 }
 
+/// Ticker-only input for the "which strategies line up?" check: accept "R",
+/// "check R please", "what strategies line up on R?"; refuse numbers/trade
+/// words so partial trade descriptions keep their specific missing-field error.
+pub fn parse_symbol_only(text: &str) -> Result<String, String> {
+    let joined = tokens(text);
+    let words = [
+        "check",
+        "scan",
+        "stock",
+        "stocks",
+        "ticker",
+        "tickers",
+        "symbol",
+        "any",
+        "strategy",
+        "strategies",
+        "line",
+        "lines",
+        "lining",
+        "up",
+        "for",
+        "on",
+        "please",
+        "about",
+        "what",
+        "how",
+        "does",
+        "do",
+        "look",
+        "looks",
+        "at",
+        "take",
+        "crack",
+        "trade",
+        "idea",
+        "ideas",
+        "mind",
+        "ai",
+        "the",
+        "a",
+        "an",
+        "is",
+        "there",
+        "run",
+        "analyze",
+        "analysis",
+        "find",
+        "out",
+        "if",
+        "in",
+        "play",
+        "setups",
+        "setup",
+        "now",
+        "today",
+        "my",
+        "can",
+        "you",
+        "tell",
+        "me",
+        "show",
+        "with",
+        "and",
+        "or",
+        "of",
+        "to",
+        "really",
+        "have",
+        "happening",
+        "right",
+        "currently",
+        "current",
+        "this",
+        "that",
+        "anything",
+        "work",
+        "works",
+        "fits",
+        "fit",
+        "which",
+        "would",
+        "could",
+        "should",
+        "i",
+        "s",
+        "it",
+    ];
+    let trade_words = [
+        "buy",
+        "buying",
+        "bought",
+        "sell",
+        "selling",
+        "sold",
+        "long",
+        "short",
+        "entry",
+        "enter",
+        "target",
+        "tp",
+        "profit",
+        "stop",
+        "loss",
+        "stop-loss",
+        "stoploss",
+        "sl",
+        "shares",
+        "share",
+        "shs",
+        "account",
+        "hold",
+        "holding",
+        "hours",
+        "hour",
+        "days",
+        "day",
+        "sessions",
+        "session",
+        "above",
+        "below",
+        "breakout",
+        "limit",
+        "market",
+        "price",
+    ];
+    let mut found: Option<String> = None;
+    for raw in joined.split_whitespace() {
+        let low = raw.to_ascii_lowercase();
+        let bare = raw
+            .trim_start_matches('$')
+            .trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '.' && c != '-');
+        if bare.is_empty() {
+            continue;
+        }
+        if trade_words.contains(&low.as_str()) || bare.chars().any(|c| c.is_ascii_digit()) {
+            return Err("not a ticker-only request".into());
+        }
+        let low_bare = bare.to_ascii_lowercase();
+        if words.contains(&low_bare.as_str()) {
+            continue;
+        }
+        let shape_ok = (1..=6).contains(&bare.len())
+            && bare.chars().any(|c| c.is_ascii_alphabetic())
+            && bare
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-');
+        if !shape_ok {
+            return Err("not a ticker-only request".into());
+        }
+        let sym = robinhood::normalize_symbol(bare)?;
+        match &found {
+            Some(prev) if prev != &sym => return Err("more than one ticker in the request".into()),
+            _ => found = Some(sym),
+        }
+    }
+    found.ok_or_else(|| "no ticker found in the request".into())
+}
+
 /// Separate punctuation from words, keeping "5,100.50" as one number.
 fn tokens(text: &str) -> String {
     let c: Vec<char> = text.chars().collect();
@@ -1003,6 +1161,373 @@ pub fn check_trade(
     now: f64,
 ) -> Result<Value, String> {
     check(cfg, http, idea, use_ai, now, None)
+}
+
+/// Symbol-only scan for "I just entered a ticker — do any strategies line up?"
+/// It runs every knowledge-map strategy against the stock's live technicals
+/// and own-history replay, adds any saved slate plays mentioning the ticker,
+/// builds a candidate plan from live data (best active strategy, else a
+/// 1.5-ATR / 1.5R test plan), and lets the AI trade mind take a crack at it.
+#[allow(clippy::too_many_arguments)]
+pub fn check_symbol_trade(
+    cfg: &Config,
+    http: &HttpClient,
+    raw_symbol: &str,
+    account: Option<f64>,
+    hold: Option<usize>,
+    risk_pct: f64,
+    use_ai: bool,
+    now: f64,
+) -> Result<Value, String> {
+    let symbol = robinhood::normalize_symbol(raw_symbol)?;
+    if !(risk_pct > 0.0 && risk_pct <= 2.0) {
+        return Err("risk per trade must be above 0 and at most 2 percent".into());
+    }
+    let map = knowledge::load(cfg);
+    let session = trading_day(next_session_date(now).0);
+    let spy = daily_bars(cfg, http, "SPY")
+        .map(|b| backdrop(&b))
+        .unwrap_or_default();
+    let m = load_market(
+        cfg,
+        http,
+        robinhood::quote(http, &cfg.robinhood_base, &symbol)?,
+        &spy,
+    )?;
+    let ev = load_events(cfg, http, &symbol, &session, now);
+    let account_was_auto = account.is_none();
+    let (auto_account, auto_source) = if account_was_auto {
+        account_context(cfg, http)
+    } else {
+        (0.0, "")
+    };
+    let account = account.or(Some(auto_account));
+    let account_source = if account_was_auto {
+        auto_source
+    } else {
+        "request:account"
+    };
+    let trials = map.strategies.len().max(1);
+    let mut rows: Vec<Row> = Vec::new();
+    for (idx, st) in map.strategies.iter().enumerate() {
+        let bracket = Bracket::from_strategy(st);
+        let plan = plan_from_strategy(&m, st).sized(account, risk_pct);
+        let active = m.series.matches(m.last(), &st.when);
+        let evidence = replay_on(
+            &m.series,
+            &bracket,
+            |i| m.series.matches(i, &st.when),
+            trials,
+        );
+        let any_day = replay(&m.series, &bracket, &[], 1);
+        let judgement = judge(
+            &map,
+            &m,
+            &plan,
+            account,
+            Some(&ev),
+            &session,
+            evidence.clone(),
+        );
+        let lines_up =
+            active && judgement.verdict > Verdict::NoGo && evidence.avg_r.is_some_and(|r| r > 0.0);
+        rows.push(Row {
+            strategy: idx,
+            plan,
+            evidence,
+            any_day,
+            judgement,
+            active,
+            lines_up,
+        });
+    }
+    let best_idx = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| r.active)
+        .max_by(|(_, a), (_, b)| {
+            let key = |r: &Row| {
+                (
+                    r.lines_up,
+                    r.judgement.verdict,
+                    r.judgement.score,
+                    r.evidence.shrunk_r,
+                )
+            };
+            key(a)
+                .partial_cmp(&key(b))
+                .unwrap_or(std::cmp::Ordering::Equal)
+        })
+        .map(|(i, _)| i);
+    let any_active = rows.iter().any(|r| r.active);
+    let lines_count = rows.iter().filter(|r| r.lines_up).count();
+    let mut notes: Vec<String> = vec![
+        "Only a ticker was given, so I scanned the knowledge-map strategies and saved slates for it. Add your own buy price, sell price and stop to check a specific trade.".into(),
+    ];
+    if account_was_auto {
+        notes.push(format!(
+            "Account size used for sizing: ${:.0} ({}).",
+            account.unwrap_or(DEFAULT_ACCOUNT),
+            account_source
+        ));
+    }
+    let (plan, strategy_ref, evidence, any_day) = match best_idx {
+        Some(i) => {
+            let r = &rows[i];
+            (
+                r.plan.clone(),
+                Some(&map.strategies[r.strategy]),
+                r.evidence.clone(),
+                r.any_day.clone(),
+            )
+        }
+        None => {
+            // No live strategy: build a neutral test plan from the live price
+            // and ATR so the trade mind still has something to judge.
+            let entry = m.quote.price;
+            let stop = (entry - 1.5 * m.atr).max(0.01);
+            let plan = Plan {
+                setup: Setup::Limit,
+                entry,
+                stop,
+                target: entry + 1.5 * (entry - stop),
+                hold: hold.unwrap_or(2).clamp(1, 20),
+                shares: None,
+            }
+            .sized(account, risk_pct);
+            let evidence = replay(&m.series, &plan.bracket(&m), &[], trials);
+            (plan, None, evidence.clone(), evidence)
+        }
+    };
+    if !any_active {
+        notes.push(format!(
+            "No knowledge-map strategy is live on {symbol} right now; the candidate plan is a neutral test plan built from the live price and ATR."
+        ));
+    } else if lines_count == 0 {
+        notes.push(format!(
+            "Some strategy conditions are live on {symbol}, but none passed the own-history replay screen; the candidate plan is the closest active setup for the trade mind to judge."
+        ));
+    }
+    let plan_json = plan.json(&session, account);
+    let j = judge(
+        &map,
+        &m,
+        &plan,
+        account,
+        Some(&ev),
+        &session,
+        evidence.clone(),
+    );
+    let ai = if use_ai {
+        research_trade(cfg, &m, &plan_json, &j, &ev, &session, strategy_ref)
+    } else {
+        json!({"status": "off", "message": "Live research was turned off for this check."})
+    };
+    let panel = if use_ai {
+        blind_panel(cfg, &j, &plan)
+    } else {
+        Vec::new()
+    };
+    let verdict = apply_panel(apply_ai(j.verdict, &ai), &panel);
+    let strategy_rows: Vec<Value> = rows
+        .iter()
+        .map(|r| {
+            let st = &map.strategies[r.strategy];
+            let mut v = strategy_json(st);
+            v["active"] = json!(r.active);
+            v["lines_up"] = json!(r.lines_up);
+            v["plan"] = r.plan.json(&session, account);
+            v["verdict"] = json!(r.judgement.verdict.key());
+            v["score"] = json!(r.judgement.score);
+            v["evidence"] = json!(r.evidence);
+            v["evidence_text"] = json!(setup_sentence(&r.evidence, &r.any_day));
+            v["checks"] = json!(r.judgement.checks);
+            v["conditions"] = strategy_conditions(&m, st);
+            v
+        })
+        .collect();
+    let live_now: Vec<Value> = rows
+        .iter()
+        .filter(|r| r.active)
+        .map(|r| strategy_json(&map.strategies[r.strategy]))
+        .collect();
+    let saved_plays = saved_symbol_plays(cfg, &symbol, &session);
+    let active_labels: Vec<String> = rows
+        .iter()
+        .filter(|r| r.active)
+        .map(|r| map.strategies[r.strategy].label.clone())
+        .collect();
+    let line_labels: Vec<String> = rows
+        .iter()
+        .filter(|r| r.lines_up)
+        .map(|r| map.strategies[r.strategy].label.clone())
+        .collect();
+    let mut headline = if !line_labels.is_empty() {
+        format!(
+            "{symbol}: {} strategy setup{} line{} up now ({}). Trade mind: {}.",
+            line_labels.len(),
+            if line_labels.len() == 1 { "" } else { "s" },
+            if line_labels.len() == 1 { "s" } else { "" },
+            line_labels.join(", "),
+            verdict.key()
+        )
+    } else if !active_labels.is_empty() {
+        format!(
+            "{symbol}: {} strategy condition{} live ({}), but none passed the own-history check. Trade mind took a crack anyway: {}.",
+            active_labels.len(),
+            if active_labels.len() == 1 { " is" } else { "s are" },
+            active_labels.join(", "),
+            verdict.key()
+        )
+    } else {
+        format!(
+            "{symbol}: no knowledge-map strategy is live right now. Trade mind took a crack anyway: {}.",
+            verdict.key()
+        )
+    };
+    if !saved_plays.is_empty() {
+        headline.push_str(&format!(
+            " {} saved slate play{} mention{} {}.",
+            saved_plays.len(),
+            if saved_plays.len() == 1 { "" } else { "s" },
+            if saved_plays.len() == 1 { "s" } else { "" },
+            symbol
+        ));
+    }
+    let mut out = judgement_json(&j);
+    out["verdict"] = json!(verdict.key());
+    let extra = json!({
+        "ok": true,
+        "kind": "investor-mcp/trade-check",
+        "mode": "symbol_scan",
+        "symbol": symbol,
+        "checked_at": format_iso(now),
+        "checked_at_et": format_eastern(now),
+        "session_date": session,
+        "last_price": cents(m.quote.price),
+        "average_daily_range": cents(m.atr),
+        "headline": headline,
+        "plan": plan_json,
+        "evidence_text": if strategy_ref.is_some() {
+            setup_sentence(&evidence, &any_day)
+        } else {
+            evidence_sentence(&evidence)
+        },
+        "beats_any_day": evidence
+            .avg_r
+            .zip(any_day.avg_r)
+            .is_some_and(|(a, b)| a > b),
+        "strategies": strategy_rows,
+        "lines_up_count": lines_count,
+        "active_count": rows.iter().filter(|r| r.active).count(),
+        "saved_plays": saved_plays,
+        "strategies_live_now": live_now,
+        "strategy": strategy_ref.map(strategy_json).unwrap_or(Value::Null),
+        "suggestion": {
+            "found": false,
+            "text": "Add your own buy price, sell price and stop to check a specific plan; the strategy plans above are the live-data candidates."
+        },
+        "research": ai,
+        "second_opinions": panel,
+        "earnings": ev.earnings.as_ref().map(|e| e.1.clone()),
+        "sentiment": ev.sentiment,
+        "headlines": ev.catalysts["headlines"],
+        "notes": notes,
+        "account_size": account.map(|a| round_to(a, 2)),
+        "account_source": account_source,
+        "risk_pct": risk_pct,
+        "knowledge_warnings": map.warnings,
+        "disclaimer": "Research, not advice. Past bars do not predict the next one, and stops can fill below their price. No order is placed.",
+    });
+    if let (Some(o), Some(e)) = (out.as_object_mut(), extra.as_object()) {
+        o.extend(e.clone());
+    }
+    Ok(out)
+}
+
+struct Row {
+    strategy: usize,
+    plan: Plan,
+    evidence: Evidence,
+    any_day: Evidence,
+    judgement: Judgement,
+    active: bool,
+    lines_up: bool,
+}
+
+fn strategy_conditions(m: &Market, st: &Strategy) -> Value {
+    let i = m.last();
+    st.when
+        .iter()
+        .map(|c| {
+            let fact = m.series.fact(i, &c.fact);
+            json!({
+                "label": c.label,
+                "fact": c.fact,
+                "value": fact.map(cents),
+                "holds": c.holds(fact),
+            })
+        })
+        .collect()
+}
+
+/// Saved slate plays (current session) that mention this ticker, across the
+/// 7 Plays / Daily Mover / Ride & Sell / Smalls / Mind Move ledgers.
+fn saved_symbol_plays(cfg: &Config, symbol: &str, session: &str) -> Vec<Value> {
+    let mut out = Vec::new();
+    let mut paths: Vec<(&str, std::path::PathBuf)> = Vec::new();
+    let (seven_json, _) = playbook::playbook_paths(cfg, session);
+    paths.push((crate::strategies::SEVEN_PLAYS, seven_json));
+    for id in [
+        crate::strategies::DAILY_MOVER,
+        crate::strategies::RIDE_SELL,
+        crate::strategies::SMALLS,
+        crate::strategies::MIND_MOVE,
+    ] {
+        paths.push((
+            id,
+            crate::performance::strategy_dir(cfg, id).join(format!("{session}.json")),
+        ));
+    }
+    for (id, path) in paths {
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let Ok(slate) = serde_json::from_str::<Value>(&text) else {
+            continue;
+        };
+        if slate["session_date"].as_str() != Some(session) {
+            continue;
+        }
+        let name = slate["strategy_name"]
+            .as_str()
+            .map(|x| x.to_string())
+            .or_else(|| crate::strategies::meta(id).map(|m| m.name.to_string()))
+            .unwrap_or_else(|| id.to_string());
+        for play in slate["plays"].as_array().into_iter().flatten() {
+            if play["symbol"].as_str() != Some(symbol) {
+                continue;
+            }
+            out.push(json!({
+                "strategy_id": id,
+                "strategy_name": name,
+                "symbol": symbol,
+                "play_id": play["id"],
+                "style": play["style"],
+                "grade": play["grade"],
+                "mind_verdict": play["mind"]["verdict"],
+                "mind_headline": play["mind"]["headline"],
+                "slot": play["slot_label"],
+                "entry": play["entry"]["reference"],
+                "stop": play["stop"],
+                "target_1": play["target_1"],
+                "target_2": play["target_2"],
+                "exit_by": play["exit_by"],
+                "session_date": slate["session_date"],
+            }));
+        }
+    }
+    out
 }
 
 /// Which past days showed a slate play's setup, and how many candidates were
@@ -1929,6 +2454,32 @@ mod tests {
         );
         let i = parse_idea("buy 5 BKNG at 5,100.50 sell at 5,150 stop loss sell 5,060").unwrap();
         assert_eq!((i.entry, i.target, i.stop), (5100.5, 5150.0, Some(5060.0)));
+    }
+
+    #[test]
+    fn parses_ticker_only_requests() {
+        for text in [
+            "R",
+            "r",
+            "$r",
+            "check R please",
+            "What strategies line up on R?",
+            "scan R for setups",
+        ] {
+            assert_eq!(parse_symbol_only(text).unwrap(), "R", "{text}");
+        }
+        assert_eq!(parse_symbol_only("SOFI").unwrap(), "SOFI");
+        assert_eq!(parse_symbol_only("check BRK.B").unwrap(), "BRK.B");
+        for text in [
+            "",
+            "buy AAPL at 190",
+            "buy 50 AAPL at 190, sell at 192.50",
+            "AAPL SOFI",
+            "check 123",
+            "what is a good entry?",
+        ] {
+            assert!(parse_symbol_only(text).is_err(), "{text}");
+        }
     }
 
     #[test]

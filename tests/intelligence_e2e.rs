@@ -398,3 +398,102 @@ fn trade_mind_can_be_switched_off_and_ideas_default_to_mcp_account() {
     assert_eq!(v["funnel"]["max_price"], 100.0);
     assert_eq!(v["funnel"]["too_expensive"], 2);
 }
+
+#[test]
+fn ticker_only_check_lists_strategies_and_lets_the_mind_take_a_crack() {
+    let fake = FakeServer::start(market_router());
+    let dir = tempdir().unwrap();
+    let env = model_env(&fake, dir.path());
+
+    // Seed a saved slate play for the ticker so the scan also reports slates.
+    let session = investor_mcp::util::next_session_date(investor_mcp::util::now_unix()).0;
+    let sm_dir = dir.path().join("strategies/smalls");
+    std::fs::create_dir_all(&sm_dir).unwrap();
+    std::fs::write(
+        sm_dir.join(format!("{session}.json")),
+        serde_json::to_string_pretty(&json!({
+            "session_date": session,
+            "plays": [{
+                "id": format!("{session}-01"),
+                "symbol": "F",
+                "style": "DIP_BUY",
+                "grade": "C",
+                "mind": {"verdict": "ADJUST", "headline": "Wait for the zone."},
+                "entry": {"reference": 27.0},
+                "stop": 25.0,
+                "target_1": 29.0,
+                "target_2": 30.0,
+                "exit_by": session
+            }]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let before = agent_calls(&fake);
+    let v = call("trade_check", json!({"text": "F"}), &env);
+    assert_eq!(v["ok"], true);
+    assert_eq!(v["mode"], "symbol_scan");
+    assert_eq!(v["symbol"], "F");
+    assert!(v["last_price"].as_f64().unwrap() > 0.0);
+    assert!(v["headline"].as_str().unwrap().contains("F"), "{v:#}");
+    let notes = serde_json::to_string(&v["notes"]).unwrap();
+    assert!(notes.contains("Only a ticker was given"), "{notes}");
+    // All knowledge-map strategies are scanned with their own conditions/plan/verdict.
+    let map = call("trading_knowledge", json!({}), &env);
+    let st_count = map["strategies"].as_array().unwrap().len();
+    let rows = v["strategies"].as_array().unwrap();
+    assert_eq!(rows.len(), st_count);
+    for row in rows {
+        assert!(!row["id"].as_str().unwrap().is_empty());
+        assert!(!row["label"].as_str().unwrap().is_empty());
+        assert!(row["active"].is_boolean());
+        assert!(row["lines_up"].is_boolean());
+        assert!(row["plan"]["entry"].as_f64().unwrap() > 0.0);
+        assert!(row["plan"]["stop"].as_f64().unwrap() > 0.0);
+        assert!(row["plan"]["target"].as_f64().unwrap() > row["plan"]["entry"].as_f64().unwrap());
+        assert!(["GO", "ADJUST", "NO_GO"].contains(&row["verdict"].as_str().unwrap()));
+        assert!(row["conditions"].as_array().is_some());
+        assert!(!row["summary"].as_str().unwrap().is_empty());
+    }
+    // Candidate plan + trade mind verdict + live AI took a crack.
+    let plan = &v["plan"];
+    assert!(plan["entry"].as_f64().unwrap() > 0.0);
+    assert!(plan["stop"].as_f64().unwrap() < plan["entry"].as_f64().unwrap());
+    assert!(plan["target"].as_f64().unwrap() > plan["entry"].as_f64().unwrap());
+    assert!(plan["exit_by"].as_str().unwrap().len() == 10);
+    assert!(plan["shares"].as_f64().unwrap() >= 0.0);
+    assert!(["GO", "ADJUST", "NO_GO"].contains(&v["verdict"].as_str().unwrap()));
+    assert!(v["checks"].as_array().is_some());
+    assert_eq!(v["research"]["status"], "ok", "{v:#}");
+    assert_eq!(v["research"]["verdict"], "CONFIRM");
+    assert!(!v["research"]["summary"].as_str().unwrap().is_empty());
+    assert_eq!(v["second_opinions"].as_array().unwrap().len(), 2);
+    assert_eq!(agent_calls(&fake), before + 1, "one paid research call");
+    // Saved slate play mentioning the ticker is surfaced.
+    let saved = v["saved_plays"].as_array().unwrap();
+    assert_eq!(saved.len(), 1, "{saved:?}");
+    assert_eq!(saved[0]["strategy_name"], "Smalls");
+    assert_eq!(saved[0]["symbol"], "F");
+    assert_eq!(saved[0]["style"], "DIP_BUY");
+    assert_eq!(saved[0]["mind_verdict"], "ADJUST");
+
+    // Ticker in the boxes mode (symbol only) works the same; ai:false skips AI.
+    let before2 = agent_calls(&fake);
+    let v2 = call("trade_check", json!({"symbol": "F", "ai": false}), &env);
+    assert_eq!(v2["mode"], "symbol_scan");
+    assert_eq!(v2["symbol"], "F");
+    assert_eq!(v2["research"]["status"], "off");
+    assert_eq!(agent_calls(&fake), before2);
+
+    // A full plan still takes the normal trade-check path (no symbol_scan mode).
+    let px = quote(&fake, dir.path(), "F");
+    let full = call(
+        "trade_check",
+        json!({"symbol": "F", "entry": px, "target": px + 2.0, "stop": px - 1.0, "ai": false}),
+        &env,
+    );
+    assert!(full.get("mode").is_none(), "{full:#}");
+    assert_eq!(full["symbol"], "F");
+    assert!((full["plan"]["entry"].as_f64().unwrap() - px).abs() < 0.01);
+}

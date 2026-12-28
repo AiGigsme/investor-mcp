@@ -54,7 +54,7 @@ any day, and better than luck; B = the first two; C = the rest. Each play carrie
   $5.50 stock and 0.1% of an $800 one, so a low share price is not an advantage by itself.
 - Switches: `INVESTOR_TRADE_MIND=off` disables automatic review; `INVESTOR_TRADE_MIND_AI=0`
   keeps rules+replay but skips paid AI calls; `INVESTOR_MAX_PRICE` overrides the cap.
-- Manual tools remain: `investor-mcp check "buy 50 AAPL at 190, sell at 192.50, stop 188.75"`,
+- Manual tools remain: `investor-mcp check "R"` (ticker only: which strategies line up, candidate plan + trade mind) or `investor-mcp check "buy 50 AAPL at 190, sell at 192.50, stop 188.75"`,
   `investor-mcp ideas [--min 1 --max 3 --account 2000]`, `investor-mcp knowledge`, the
   Trade Intelligence dashboard page `/intelligence`, and MCP `trade_check` / `trade_ideas`
   / `trading_knowledge`.
@@ -600,8 +600,11 @@ size when available (else $10,000); set `INVESTOR_ACCOUNT_SIZE` to override.
   investment advice. The strategy slates never place orders; equity orders go only through the approval-gated AI Stock Manager panel.
 
 ## Trade Intelligence
-- `trade_check` judges a specific long trade; `trade_ideas` finds live setups for a dollar
-  move; `trading_knowledge` returns the sourced rules behind both.
+- `trade_check` accepts a ticker alone (e.g. `R`): it scans every knowledge-map strategy's
+  conditions and own-history replay for that stock, lists saved slate plays mentioning it,
+  builds a live-data candidate plan and lets the AI trade mind take a crack; with entry,
+  target and stop it judges that specific long trade. `trade_ideas` finds live setups for a
+  dollar move; `trading_knowledge` returns the sourced rules behind both.
 - Verdicts: GO, ADJUST, NO_GO. Rules and price history decide; Perplexity can only lower one.
 - Report failed and unknown checks to the user, not just the verdict. No ideas is a valid answer.
 "#;

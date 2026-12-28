@@ -632,14 +632,14 @@ pub fn tool_definitions() -> Vec<ToolDef> {
         tool(
             "trade_check",
             "Check a Trade Idea",
-            "Judge a specific long trade (buy price, sell price, stop, shares, holding time) against the sourced trading knowledge map, replay the same plan on the stock's own daily history, look for earnings and news inside the holding window, and research it live with Perplexity when a key is configured. Returns GO, ADJUST or NO_GO with every check explained, plus a better-tested version when one exists. Pass either `text` in plain English or the separate fields. AI research can lower a rating, never raise it. Research only: never places orders.",
+            "Judge a trade against the sourced trading knowledge map, replay the same plan on the stock's own daily history, look for earnings and news inside the holding window, and research it live with Perplexity when a key is configured. **A ticker alone is enough**: pass `text` as \"R\" (or `symbol` with no prices) and it scans every knowledge-map strategy for setups that line up on that stock right now, adds saved slate plays mentioning it, builds a live-data candidate plan, and lets the trade mind (rules, history, AI) take a crack at it. If you do give entry/target (and optional stop/shares/holding time), it checks your specific plan and returns GO, ADJUST or NO_GO with every check explained plus a better-tested version when one exists. AI research can lower a rating, never raise it. Research only: never places orders.",
             schema(
                 json!({
-                    "text": {"type": "string", "maxLength": 500, "description": "Plain English, e.g. \"buy 50 AAPL at 190, sell at 192.50, stop 188.75\". Separate fields override it."},
-                    "symbol": {"type": "string"},
-                    "entry": {"type": "number", "description": "Buy price"},
-                    "target": {"type": "number", "description": "Sell price"},
-                    "stop": {"type": "number", "description": "Stop-loss price. Default: one average daily range below entry"},
+                    "text": {"type": "string", "maxLength": 500, "description": "A ticker alone (e.g. \"R\" or \"check R\") to ask which strategies line up, or plain English trade, e.g. \"buy 50 AAPL at 190, sell at 192.50, stop 188.75\". Separate fields override it."},
+                    "symbol": {"type": "string", "description": "Ticker, e.g. R (entry/target optional: with no prices the tool scans strategies)"},
+                    "entry": {"type": "number", "description": "Buy price (optional; omit with target to scan strategies for a ticker)"},
+                    "target": {"type": "number", "description": "Sell price (optional; omit with entry to scan strategies for a ticker)"},
+                    "stop": {"type": "number", "description": "Stop-loss price. Default: one average daily range below entry (or 1.5 ATR in a ticker scan)"},
                     "shares": {"type": "number"},
                     "hold_sessions": {"type": "integer", "minimum": 1, "maximum": 20, "default": 2, "description": "Trading sessions held, counting the entry day. 2 is about 24 hours"},
                     "account": {"type": "number", "description": "Account size in dollars, for the risk and position-size checks"},
@@ -1892,44 +1892,73 @@ impl Ctx {
 
     fn trade_check(&self, args: &Value) -> Result<Value, String> {
         use crate::knowledge::Setup;
-        use crate::orchestrator::{check_trade, parse_idea, TradeIdea};
-        let text = opt_str(args, "text")?.filter(|t| !t.trim().is_empty());
-        let base = match &text {
-            Some(t) if t.chars().count() > 500 => {
-                return Err("`text` must be at most 500 characters".into())
-            }
-            Some(t) => Some(parse_idea(t)?),
-            None => None,
+        use crate::orchestrator::{
+            check_symbol_trade, check_trade, parse_idea, parse_symbol_only, TradeIdea,
         };
+        let text = opt_str(args, "text")?.filter(|t| !t.trim().is_empty());
+        let mut base: Option<TradeIdea> = None;
+        let mut symbol_only: Option<String> = None;
+        if let Some(t) = &text {
+            if t.chars().count() > 500 {
+                return Err("`text` must be at most 500 characters".into());
+            }
+            match parse_idea(t) {
+                Ok(b) => base = Some(b),
+                Err(e) => match parse_symbol_only(t) {
+                    Ok(sym) => symbol_only = Some(sym),
+                    Err(_) => return Err(e),
+                },
+            }
+        }
+        let explicit_symbol = opt_str(args, "symbol")?.filter(|s| !s.trim().is_empty());
+        let symbol = explicit_symbol
+            .or_else(|| base.as_ref().map(|b| b.symbol.clone()))
+            .or(symbol_only)
+            .ok_or_else(|| "missing `symbol` (or describe the trade in `text`)".to_string())?;
+        let b = base.as_ref();
         let num = |key: &str, fallback: Option<f64>| -> Result<Option<f64>, String> {
             Ok(opt_f64(args, key)?.or(fallback))
         };
-        let b = base.as_ref();
-        let need = |v: Option<f64>, key: &str| {
-            v.ok_or_else(|| format!("missing `{key}` (or describe the trade in `text`)"))
-        };
-        let idea = TradeIdea {
-            symbol: match (opt_str(args, "symbol")?, b) {
-                (Some(s), _) if !s.trim().is_empty() => s,
-                (_, Some(b)) => b.symbol.clone(),
-                _ => return Err("missing `symbol` (or describe the trade in `text`)".into()),
-            },
-            entry: need(num("entry", b.map(|b| b.entry))?, "entry")?,
-            target: need(num("target", b.map(|b| b.target))?, "target")?,
-            stop: num("stop", b.and_then(|b| b.stop))?,
-            shares: num("shares", b.and_then(|b| b.shares))?,
-            account: num("account", b.and_then(|b| b.account))?,
-            hold: opt_usize(args, "hold_sessions", 1, 20, b.map_or(2, |b| b.hold))?,
-            risk_pct: opt_f64(args, "risk_pct")?.unwrap_or(1.0),
-            setup: match opt_str(args, "setup")?.as_deref() {
-                None | Some("") => b.and_then(|b| b.setup),
-                Some("limit") => Some(Setup::Limit),
-                Some("breakout") => Some(Setup::Breakout),
-                Some(_) => return Err("`setup` must be limit or breakout".into()),
-            },
+        let entry = num("entry", b.map(|b| b.entry))?;
+        let target = num("target", b.map(|b| b.target))?;
+        let stop = num("stop", b.and_then(|b| b.stop))?;
+        let shares = num("shares", b.and_then(|b| b.shares))?;
+        let account = num("account", b.and_then(|b| b.account))?;
+        let hold = opt_usize(args, "hold_sessions", 1, 20, b.map_or(2, |b| b.hold))?;
+        let risk_pct = opt_f64(args, "risk_pct")?.unwrap_or(1.0);
+        let setup = match opt_str(args, "setup")?.as_deref() {
+            None | Some("") => b.and_then(|b| b.setup),
+            Some("limit") => Some(Setup::Limit),
+            Some("breakout") => Some(Setup::Breakout),
+            Some(_) => return Err("`setup` must be limit or breakout".into()),
         };
         let ai = opt_bool(args, "ai")?.unwrap_or(true);
-        check_trade(&self.cfg, &self.http, &idea, ai, now_unix())
+        match (entry, target) {
+            (Some(entry), Some(target)) => {
+                let idea = TradeIdea {
+                    symbol,
+                    entry,
+                    target,
+                    stop,
+                    shares,
+                    account,
+                    hold,
+                    risk_pct,
+                    setup,
+                };
+                check_trade(&self.cfg, &self.http, &idea, ai, now_unix())
+            }
+            _ => check_symbol_trade(
+                &self.cfg,
+                &self.http,
+                &symbol,
+                account,
+                Some(hold),
+                risk_pct,
+                ai,
+                now_unix(),
+            ),
+        }
     }
 
     fn trade_ideas(&self, args: &Value) -> Result<Value, String> {

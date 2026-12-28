@@ -15,10 +15,10 @@ const FORMS: &str = r#"
 <div class="ti-grid">
   <form class="ti-card" id="ti-check">
     <h2>Check a trade</h2>
-    <p class="ti-sub">Type it the way you would say it. Include the ticker in capitals, your buy price, sell price and stop.</p>
-    <label for="ti-text">Your trade</label>
-    <textarea id="ti-text" maxlength="500" placeholder="Buy 50 AAPL at 190, sell at 192.50, stop 188.75, hold 24 hours"></textarea>
-    <details id="ti-manual"><summary>Enter the numbers in boxes instead</summary>
+    <p class="ti-sub">Enter <b>just a ticker</b> (e.g. <b>R</b>) to see which strategies line up on it right now — the trade mind (rules, own history and AI) takes a crack at it. Or include your buy price, sell price and stop / use the boxes to check a specific plan; any prices you enter are used instead of the live-data candidate.</p>
+    <label for="ti-text">Ticker or trade</label>
+    <textarea id="ti-text" maxlength="500" placeholder="R — or: Buy 50 AAPL at 190, sell at 192.50, stop 188.75, hold 24 hours"></textarea>
+    <details id="ti-manual"><summary>Enter the numbers in boxes instead (ticker alone works)</summary>
       <div class="ti-fields">
         <label>Ticker<input id="ti-symbol" autocapitalize="characters" autocomplete="off" spellcheck="false"></label>
         <label>Shares<input id="ti-shares" inputmode="decimal" autocomplete="off"></label>
@@ -28,7 +28,7 @@ const FORMS: &str = r#"
         <label>Hold for<select id="ti-hold"><option value="1">Same day</option><option value="2" selected>About 24 hours</option><option value="3">3 sessions</option><option value="5">5 sessions</option></select></label>
       </div>
     </details>
-    <div class="ti-actions"><button class="primary ti-go" id="ti-check-btn" type="submit">Check this trade</button><span class="ti-msg" id="ti-check-msg" role="status"></span></div>
+    <div class="ti-actions"><button class="primary ti-go" id="ti-check-btn" type="submit">Check this stock / trade</button><span class="ti-msg" id="ti-check-msg" role="status"></span></div>
   </form>
   <form class="ti-card" id="ti-ideas">
     <h2>Find me a trade</h2>
@@ -62,7 +62,7 @@ pub fn render(map: &KnowledgeMap, dashboard: bool) -> String {
         String::new()
     };
     let lede = if dashboard {
-        "Give it a trade and it answers yes, no or change this, with reasons. The rules come from the map below, the odds from the stock's own history, and the news from Perplexity."
+        "Give it a ticker (or a full trade) and it answers which strategies line up, yes, no or change this, with reasons. The rules come from the map below, the odds from the stock's own history, and the news from Perplexity and the AI trade mind."
     } else {
         "This is a saved copy of the map. To check a trade or find ideas, run <code>investor-mcp dashboard --open</code> and choose Trade Intelligence."
     };

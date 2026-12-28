@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.10.1 — 2026-12-28
+
+- **Check a trade now accepts a ticker alone** (`R`, `NVDA`, …) and answers "which
+  strategies line up?" without requiring buy/sell/stop. `trade_check` / `investor-mcp check`
+  / the `/intelligence` form detect a ticker-only request (`orchestrator::parse_symbol_only`)
+  and run a new `orchestrator::check_symbol_trade` scan:
+  - evaluates every knowledge-map strategy's live conditions, own-history replay,
+    verdict/score and ATR-based plan for that symbol;
+  - lists saved current-session slate plays (7 Plays, Daily Mover, Ride & Sell, Smalls,
+    Mind Move) that mention the ticker;
+  - builds a candidate plan from live data (best active strategy, else a neutral
+    1.5-ATR stop / 1.5R target test plan) and judges it with rules, replay, Perplexity
+    live research and blind second opinions when AI is on (AI research now runs for a
+    ticker scan even if the free checks are imperfect, so the mind can take a crack);
+  - keeps the full-plan path unchanged: entering buy/sell/stop still checks your exact
+    trade and returns GO/ADJUST/NO_GO with a better-tested version when one exists;
+  - partial trade descriptions keep their specific missing-field errors (e.g.
+    `buy AAPL at 190` still says the sell price is missing).
+- **`/intelligence` UI**: form copy/placeholder lead with ticker-only; boxes mode works
+  with just a ticker; result card shows a **Which strategies line up** list (line up /
+  conditions live but history not confirmed / not live now), saved slate mentions,
+  candidate plan and the AI trade-mind verdict/research/blind second opinions.
+- CLI `investor-mcp check "R"` prints the lineup, saved slates, candidate plan and
+  research; MCP `trade_check` description/schema updated; README/guide updated.
+- Tests: 126 unit + 38 integration (164 total); new `parses_ticker_only_requests` and
+  `ticker_only_check_lists_strategies_and_lets_the_mind_take_a_crack` (strategies rows,
+  conditions, candidate plan, live AI research + blind panel, saved slate mention,
+  `ai:false`, full-plan path preserved). Fake server unchanged beyond existing fixtures.
+
 ## 0.10.0 — 2026-12-28
 
 **Two new strategy tabs — Smalls (small-risk $1–$5 testing) and Mind Move (daily

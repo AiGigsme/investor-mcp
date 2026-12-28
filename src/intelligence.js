@@ -127,13 +127,38 @@
     }
     return d;
   }
+  function strategyScan(r){
+    var d=el('div');
+    d.appendChild(el('h3','','Which strategies line up'));
+    var ul=el('ul','ti-list');
+    (r.strategies||[]).forEach(function(s){
+      var tone=s.lines_up?'pass':(s.active?'note':(s.verdict==='NO_GO'?'fail':'unknown'));
+      var tag=s.lines_up?'LINES UP':(s.active?'conditions live, history not confirmed':'not live now');
+      var p=s.plan||{};
+      ul.appendChild(el('li',tone,s.label+' — '+tag+'. Verdict '+s.verdict+' ('+s.score+'/100). '+s.summary+' Plan: '+(p.order||'')+' at '+usd(p.entry)+', target '+usd(p.target)+', stop '+usd(p.stop)+', out by '+(p.exit_by||'—')+'.'));
+    });
+    d.appendChild(ul);
+    var saved=r.saved_plays||[];
+    if(saved.length){
+      d.appendChild(el('h3','','Saved slate plays mentioning '+r.symbol));
+      var u2=el('ul','ti-list');
+      saved.forEach(function(p){
+        var tone=p.mind_verdict==='GO'?'pass':(p.mind_verdict==='NO_GO'?'fail':'note');
+        var txt=p.strategy_name+' · '+p.style+' · grade '+p.grade+' · mind '+(p.mind_verdict||'not reviewed')+(p.mind_headline?' — '+p.mind_headline:'')+' · entry '+usd(p.entry)+', stop '+usd(p.stop)+', T1 '+usd(p.target_1)+', exit '+(p.exit_by||'—')+'.';
+        u2.appendChild(el('li',tone,txt));
+      });
+      d.appendChild(u2);
+    }
+    return d;
+  }
   function card(r){
     var c=el('article','ti-card ti-res '+({GO:'go',NO_GO:'no'}[r.verdict]||''));
     c.appendChild(el('p','ti-verdict',r.headline));
     c.appendChild(el('p','ti-sub',r.symbol+' last '+usd(r.last_price)+'. It moves about '+usd(r.average_daily_range)+' on an average day.'+(r.earnings?' Next earnings: '+r.earnings+'.':'')));
     if((r.notes||[]).length){ var ul=el('ul','ti-list'); r.notes.forEach(function(n){ ul.appendChild(el('li','note',n)); }); c.appendChild(ul); }
+    if(r.mode==='symbol_scan') c.appendChild(strategyScan(r));
     var g=el('div','ti-cols'), a=el('div'), b=el('div'); g.appendChild(a); g.appendChild(b); c.appendChild(g);
-    a.appendChild(el('h3','',r.strategy?r.strategy.label+' plan':'Your plan')); a.appendChild(ticket(r.plan));
+    a.appendChild(el('h3','',r.mode==='symbol_scan'&&!r.strategy?'Candidate plan from live data':(r.strategy?r.strategy.label+' plan':'Your plan'))); a.appendChild(ticket(r.plan));
     if(r.strategy){ var w=el('div'); w.appendChild(el('h3','','Why this trade')); w.appendChild(el('p','ti-text',r.strategy.summary+' '+r.strategy.why_better)); w.appendChild(el('p','ti-text',r.symbol+' qualifies because it is '+r.strategy.because.join(', ')+'.')); b.appendChild(w); }
     if(r.suggestion) b.appendChild(suggestion(r.suggestion,r));
     a.appendChild(history(r)); b.appendChild(checks(r.checks)); b.appendChild(research(r.research||{},r.headlines)); if((r.second_opinions||[]).length) b.appendChild(panel(r.second_opinions));
