@@ -108,7 +108,7 @@ impl Series {
                 let w = &self.bars[i - 4..=i];
                 let hi = w.iter().map(|b| b.high).fold(f64::MIN, f64::max);
                 let lo = w.iter().map(|b| b.low).fold(f64::MAX, f64::min);
-                (hi > lo).then(|| (c - lo) / (hi - lo))
+                (hi > lo).then_some((c - lo) / (hi - lo))
             }
             "avg_range_20d" => last20(&|b| b.high - b.low),
             "dollar_volume_m" => last20(&|b| b.close * b.volume / 1e6),
