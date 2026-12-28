@@ -1,0 +1,1398 @@
+mod common;
+
+use common::{bar_close, bin_command, market_router, run_bin, run_json, FakeServer};
+use investor_mcp::util::{civil_from_days, date_add_days};
+use serde_json::{json, Value};
+use std::collections::HashSet;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpStream;
+use std::path::Path;
+use std::process::Stdio;
+use std::time::Duration;
+use tempfile::tempdir;
+
+fn s<'a>(v: &'a Value, key: &str) -> &'a str {
+    v[key].as_str().unwrap_or("")
+}
+
+fn fake_date(i: i64) -> String {
+    let (y, m, d) = civil_from_days(20_000 + i);
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+fn req(id: u64, method: &str, params: Value) -> String {
+    json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}).to_string()
+}
+
+fn call(id: u64, name: &str, args: Value) -> String {
+    req(id, "tools/call", json!({"name": name, "arguments": args}))
+}
+
+fn http_req(addr: &str, method: &str, path: &str) -> (u16, String, String) {
+    let mut stream = TcpStream::connect(addr).expect("connect dashboard");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(60)))
+        .unwrap();
+    stream
+        .set_write_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let req = format!(
+        "{method} {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+    );
+    stream.write_all(req.as_bytes()).unwrap();
+    let mut buf = String::new();
+    stream.read_to_string(&mut buf).unwrap();
+    let (head, body) = buf.split_once("\r\n\r\n").unwrap_or(("", buf.as_str()));
+    let status = head
+        .lines()
+        .next()
+        .and_then(|l| l.split_whitespace().nth(1))
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
+    let ctype = head
+        .lines()
+        .find_map(|l| {
+            let (k, v) = l.split_once(':')?;
+            if k.eq_ignore_ascii_case("content-type") {
+                Some(v.trim().to_string())
+            } else {
+                None
+            }
+        })
+        .unwrap_or_default();
+    (status, ctype, body.to_string())
+}
+
+// ---------- Daily Mover ----------
+
+#[test]
+fn daily_mover_cli_slate_schema_saved_files_and_ledger() {
+    let fake = FakeServer::start(market_router());
+    let dir = tempdir().unwrap();
+    let env = fake.env(dir.path());
+
+    let v = run_json(&["daily-mover", "--json"], &env, None);
+    assert_eq!(v["strategy_id"], "daily_mover");
+    assert_eq!(v["strategy_name"], "Daily Mover");
+    assert_eq!(v["generated_now"], true);
+    assert_eq!(v["slate"]["strategy_id"], "daily_mover");
+    let session_date = s(&v, "session_date");
+    assert_eq!(s(&v["slate"], "session_date"), session_date);
+    assert!(!["Saturday", "Sunday"].contains(&s(&v["slate"], "session_weekday")));
+    assert!(s(&v["slate"], "title").contains("Daily Mover"));
+
+    // Same-session exit policy.
+    assert_eq!(s(&v["slate"]["exit_policy"], "hard_time_stop_et"), "15:50");
+    let plays = v["slate"]["plays"].as_array().expect("plays");
+    assert!(
+        !plays.is_empty(),
+        "expected Daily Mover plays from fixtures"
+    );
+    assert!(plays.len() <= 7);
+    let etfs = ["SPY", "QQQ", "IWM", "DIA", "GLD", "TLT", "XLK", "XLE"];
+    let mut seen = HashSet::new();
+    let mut last_slot = 0usize;
+    for (i, p) in plays.iter().enumerate() {
+        let sym = s(p, "symbol");
+        assert!(seen.insert(sym.to_string()), "duplicate symbol {sym}");
+        assert!(
+            !etfs.contains(&sym),
+            "ETFs should not appear in Daily Mover: {sym}"
+        );
+        assert_eq!(p["rank"], (i + 1) as u64);
+        assert_eq!(s(p, "id"), format!("{session_date}-{:02}", i + 1));
+        assert_eq!(s(p, "direction"), "LONG");
+        assert_eq!(s(p, "asset_type"), "STOCK");
+        let style = s(p, "style");
+        assert!(
+            ["BREAKOUT_POP", "DIP_BUY", "RANGE_SCALP"].contains(&style),
+            "unexpected style {style}"
+        );
+        let slot = s(p, "slot");
+        let idx = match slot {
+            "MORNING" => 0,
+            "MIDDAY" => 1,
+            "AFTERNOON" => 2,
+            other => panic!("unexpected slot {other}"),
+        };
+        assert!(idx >= last_slot, "slots grouped morning→afternoon");
+        last_slot = idx;
+        // Same-session hard exit.
+        assert_eq!(s(p, "exit_by"), session_date);
+        assert_eq!(p["horizon_days"], 1);
+        assert!(s(p, "hard_time_stop").contains("15:50"));
+        // Levels.
+        let entry = &p["entry"];
+        let low = entry["low"].as_f64().unwrap();
+        let high = entry["high"].as_f64().unwrap();
+        let reference = entry["reference"].as_f64().unwrap();
+        let stop = p["stop"].as_f64().unwrap();
+        let t1 = p["target_1"].as_f64().unwrap();
+        let t2 = p["target_2"].as_f64().unwrap();
+        assert!(low < high && low > 0.0);
+        assert!(
+            stop < low,
+            "stop {stop} must sit below entry zone {low}-{high}"
+        );
+        assert!(reference > stop);
+        assert!(
+            t1 > reference && t2 > t1,
+            "targets must be ordered above reference"
+        );
+        let rr1 = p["reward_risk_t1"].as_f64().unwrap();
+        assert!(rr1 > 1.0, "reward/risk should be sensible, got {rr1}");
+        // Mover metrics present for the shadow tracker.
+        let mm = &p["mover_metrics"];
+        assert!(mm["avg_daily_range_usd_20d"].as_f64().unwrap() >= 1.0);
+        assert!(mm["days_over_1usd_20d"].as_i64().unwrap() >= 7);
+        assert!(mm["avg_dollar_volume_20d"].as_f64().unwrap() >= 20_000_000.0);
+        // 1% risk sizing example on $10k = $100 risk.
+        let size = &p["sizing_example"];
+        assert_eq!(size["risk_dollars"].as_f64().unwrap(), 100.0);
+        let shares = size["shares"].as_f64().unwrap();
+        let risk_per_share = p["risk_per_share"].as_f64().unwrap();
+        assert!((shares * risk_per_share - 100.0).abs() < 0.5);
+        assert!(!s(p, "thesis").is_empty());
+        assert!(!s(p, "paper_hint").is_empty());
+        assert!(p["management"]
+            .as_array()
+            .map(|a| !a.is_empty())
+            .unwrap_or(false));
+    }
+    assert!(
+        v["review"]["plays"]
+            .as_array()
+            .map(|a| a.len())
+            .unwrap_or(0)
+            == plays.len()
+    );
+
+    // Saved files and append-only shadow ledger.
+    let json_path = s(&v["paths"], "json");
+    let html_path = s(&v["paths"], "html");
+    assert!(Path::new(json_path).exists());
+    assert!(Path::new(html_path).exists());
+    assert!(json_path.contains("strategies/daily_mover"));
+    assert!(json_path.ends_with(&format!("{session_date}.json")));
+    let html = std::fs::read_to_string(html_path).unwrap();
+    assert!(html.contains("DAILY MOVER"));
+    assert!(html.contains("Shadow performance"));
+    assert!(html.contains("not investment advice"));
+    let latest = Path::new(html_path).with_file_name("latest.html");
+    assert!(latest.exists());
+
+    let ledger = Path::new(json_path).with_file_name("ledger.jsonl");
+    let text = std::fs::read_to_string(&ledger).expect("ledger exists");
+    let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+    assert_eq!(lines.len(), plays.len());
+    let first: Value = serde_json::from_str(lines[0]).unwrap();
+    assert_eq!(s(&first, "strategy"), "daily_mover");
+    assert_eq!(s(&first, "session_date"), session_date);
+    assert_eq!(s(&first, "play_id"), s(&plays[0], "id"));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&ledger).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "ledger must be owner-only");
+    }
+
+    // Saved slate is reused (not regenerated) on the next call.
+    let v2 = run_json(&["daily-mover", "--json"], &env, None);
+    assert_eq!(v2["generated_now"], false);
+    assert_eq!(v2["slate"]["plays"], v["slate"]["plays"]);
+    // Ledger not duplicated when the saved slate is reloaded.
+    let text2 = std::fs::read_to_string(&ledger).unwrap();
+    assert_eq!(
+        text2.lines().filter(|l| !l.trim().is_empty()).count(),
+        plays.len()
+    );
+
+    // --refresh regenerates.
+    let v3 = run_json(&["daily-mover", "--json", "--refresh"], &env, None);
+    assert_eq!(v3["generated_now"], true);
+    // Still no duplicate ledger records for the same session_date + play id.
+    let text3 = std::fs::read_to_string(&ledger).unwrap();
+    assert_eq!(
+        text3.lines().filter(|l| !l.trim().is_empty()).count(),
+        plays.len()
+    );
+
+    // Human-readable output.
+    let (code, out, err) = run_bin(&["daily-mover"], &env, None);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("DAILY MOVER"));
+    assert!(out.contains("15:50 ET"));
+    assert!(out.contains("Shadow performance covers every generated play"));
+
+    // Bad option -> exit code 2.
+    let (code, _, err) = run_bin(&["daily-mover", "--nope"], &env, None);
+    assert_eq!(code, 2);
+    assert!(err.contains("unknown option"));
+}
+
+// ---------- Ride & Sell ----------
+
+#[test]
+fn ride_sell_cli_slate_schema_exit_rule_and_ledger() {
+    let fake = FakeServer::start(market_router());
+    let dir = tempdir().unwrap();
+    let env = fake.env(dir.path());
+
+    let v = run_json(&["ride-sell", "--json"], &env, None);
+    assert_eq!(v["strategy_id"], "ride_sell");
+    assert_eq!(v["strategy_name"], "Ride & Sell");
+    assert_eq!(v["generated_now"], true);
+    let session_date = s(&v, "session_date");
+    let plays = v["slate"]["plays"].as_array().expect("plays");
+    assert!(
+        !plays.is_empty(),
+        "expected Ride & Sell plays from fixtures"
+    );
+    assert!(plays.len() <= 7);
+    assert_eq!(s(&v["slate"]["exit_policy"], "hard_time_stop_et"), "15:40");
+
+    let mut seen = HashSet::new();
+    for (i, p) in plays.iter().enumerate() {
+        let sym = s(p, "symbol");
+        assert!(seen.insert(sym.to_string()), "duplicate symbol {sym}");
+        assert_eq!(p["rank"], (i + 1) as u64);
+        assert_eq!(s(p, "id"), format!("{session_date}-{:02}", i + 1));
+        assert_eq!(s(p, "direction"), "LONG");
+        assert_eq!(s(p, "style"), "EARNINGS_RUNUP");
+        let entry = &p["entry"];
+        assert_eq!(s(entry, "type"), "BUY_LIMIT");
+        let low = entry["low"].as_f64().unwrap();
+        let high = entry["high"].as_f64().unwrap();
+        let reference = entry["reference"].as_f64().unwrap();
+        let stop = p["stop"].as_f64().unwrap();
+        let t1 = p["target_1"].as_f64().unwrap();
+        let t2 = p["target_2"].as_f64().unwrap();
+        assert!(low < high && low > 0.0);
+        assert!(stop < low);
+        assert!(t1 > reference && t2 > t1);
+
+        let e = &p["earnings"];
+        let edate = s(e, "earnings_date");
+        let timing = s(e, "timing");
+        assert!(edate.len() == 10);
+        assert!(["BMO", "AMC", "UNKNOWN"].contains(&timing));
+        let days = e["days_to_earnings"].as_i64().unwrap();
+        assert!(
+            (2..=21).contains(&days),
+            "earnings must be 2-21 days out, got {days} for {sym}"
+        );
+        // Exit rule: AMC allows earnings-day close; BMO/UNKNOWN require the
+        // previous trading weekday. Always strictly after the entry session.
+        let exit_by = s(p, "exit_by");
+        assert_eq!(exit_by, s(e, "sell_by_session"));
+        assert!(exit_by > session_date);
+        if timing == "AMC" && matches!(investor_mcp::util::date_weekday(edate), Some(1..=5)) {
+            assert_eq!(exit_by, edate);
+        } else {
+            assert!(exit_by < edate, "must exit before {edate}");
+        }
+        let expected_horizon = investor_mcp::util::days_between(session_date, exit_by)
+            .unwrap()
+            .max(1);
+        assert_eq!(p["horizon_days"].as_i64().unwrap(), expected_horizon);
+        assert!(expected_horizon <= days);
+        assert!(s(p, "hard_time_stop").contains("15:40"));
+        assert!(s(p, "hard_time_stop").contains("Do not hold through"));
+        // Management plan has a pre-event exit step and a no-hold warning.
+        let mgmt = p["management"].as_array().unwrap();
+        assert!(mgmt.len() >= 4);
+        let mgmt_text = serde_json::to_string(mgmt).unwrap();
+        assert!(mgmt_text.contains("15:40 ET"));
+        assert!(mgmt_text.contains("earnings"));
+        // Conviction factors carry earnings and pre-run-up diagnostics.
+        let cf = &p["conviction_factors"];
+        assert_eq!(cf["days_to_earnings"].as_i64().unwrap(), days);
+        assert!(cf["days_up_last_10"].as_i64().unwrap() >= 4);
+        assert!(cf["pre_runup_10d_pct"].is_number());
+        assert!(!s(p, "paper_hint").is_empty());
+        assert!(s(p, "paper_hint").contains("ride-sell"));
+    }
+
+    let json_path = s(&v["paths"], "json");
+    let html_path = s(&v["paths"], "html");
+    assert!(Path::new(json_path).exists());
+    assert!(Path::new(html_path).exists());
+    assert!(json_path.contains("strategies/ride_sell"));
+    let html = std::fs::read_to_string(html_path).unwrap();
+    assert!(html.contains("RIDE &amp; SELL") || html.contains("RIDE & SELL"));
+    assert!(html.contains("Shadow performance"));
+    let ledger = Path::new(json_path).with_file_name("ledger.jsonl");
+    let text = std::fs::read_to_string(&ledger).expect("ledger exists");
+    assert_eq!(
+        text.lines().filter(|l| !l.trim().is_empty()).count(),
+        plays.len()
+    );
+
+    // Reuse saved slate.
+    let v2 = run_json(&["ride-sell", "--json"], &env, None);
+    assert_eq!(v2["generated_now"], false);
+    let (code, out, err) = run_bin(&["ride-sell"], &env, None);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("RIDE & SELL"));
+    assert!(out.contains("Earnings:"));
+    assert!(out.contains("15:40 ET"));
+}
+
+// ---------- Summary & shadow performance ----------
+
+fn write_seeded_past_slates(home: &Path) {
+    // Fake bars span civil days 20_000..=20_259; use day 20_100 as a past session.
+    let session = fake_date(100);
+    let exit_by = date_add_days(&session, 60).unwrap();
+    let c0 = bar_close("AAPL", 100);
+    // Filled play: entry zone around the session bar; stop far below (never
+    // touched), targets modestly above so the shadow closes in profit.
+    let filled = json!({
+        "id": format!("{session}-01"),
+        "rank": 1,
+        "symbol": "AAPL",
+        "asset_type": "STOCK",
+        "direction": "LONG",
+        "style": "DIP_BUY",
+        "slot": "MIDDAY",
+        "timing": "11:00–14:00 ET",
+        "conviction": 72.0,
+        "grade": "B",
+        "thesis": "seeded historical shadow play",
+        "entry": {
+            "type": "BUY_LIMIT",
+            "low": c0 - 2.0,
+            "high": c0 + 2.0,
+            "trigger": null,
+            "reference": c0
+        },
+        "stop": c0 - 10.0,
+        "target_1": c0 + 0.5,
+        "target_2": c0 + 4.0,
+        "exit_by": exit_by,
+        "horizon_days": 1
+    });
+    // No-entry play: buy-limit far below the market never fills.
+    let no_entry = json!({
+        "id": format!("{session}-02"),
+        "rank": 2,
+        "symbol": "MSFT",
+        "asset_type": "STOCK",
+        "direction": "LONG",
+        "style": "DIP_BUY",
+        "slot": "AFTERNOON",
+        "timing": "14:00–15:45 ET",
+        "conviction": 60.0,
+        "grade": "C",
+        "thesis": "seeded never-filled play",
+        "entry": {
+            "type": "BUY_LIMIT",
+            "low": 1.0,
+            "high": 2.0,
+            "trigger": null,
+            "reference": 1.5
+        },
+        "stop": 0.5,
+        "target_1": 2.5,
+        "target_2": 3.5,
+        "exit_by": exit_by,
+        "horizon_days": 1
+    });
+    let slate = json!({
+        "kind": "investor-mcp/daily-mover",
+        "strategy_id": "daily_mover",
+        "strategy_name": "Daily Mover",
+        "session_date": session,
+        "session_weekday": "Monday",
+        "generated_at": format!("{session}T13:00:00Z"),
+        "generated_at_et": format!("{session} 08:00 ET"),
+        "title": format!("Daily Mover · {session}"),
+        "plays": [filled, no_entry]
+    });
+    let dm_dir = home.join("strategies/daily_mover");
+    std::fs::create_dir_all(&dm_dir).unwrap();
+    std::fs::write(
+        dm_dir.join(format!("{session}.json")),
+        serde_json::to_string_pretty(&slate).unwrap(),
+    )
+    .unwrap();
+
+    // Legacy 7 Plays snapshot in playbooks/YYYY-MM-DD.json, backfilled into the
+    // seven_plays ledger when summary runs.
+    let legacy_dir = home.join("playbooks");
+    std::fs::create_dir_all(&legacy_dir).unwrap();
+    let legacy = json!({
+        "session_date": session,
+        "session_weekday": "Monday",
+        "generated_at": format!("{session}T13:00:00Z"),
+        "generated_at_et": format!("{session} 08:00 ET"),
+        "plays": [{
+            "id": format!("{session}-01"),
+            "rank": 1,
+            "symbol": "NVDA",
+            "asset_type": "STOCK",
+            "direction": "LONG",
+            "style": "PULLBACK",
+            "slot": "MORNING",
+            "timing": "09:30–11:00 ET",
+            "conviction": 66.0,
+            "grade": "B",
+            "thesis": "seeded legacy 7 Plays shadow play",
+            "entry": {"type": "BUY_LIMIT", "low": 1.0, "high": 2.0, "trigger": null, "reference": 1.5},
+            "stop": 0.5,
+            "target_1": 2.5,
+            "target_2": 3.5,
+            "exit_by": exit_by,
+            "horizon_days": 1
+        }]
+    });
+    std::fs::write(
+        legacy_dir.join(format!("{session}.json")),
+        serde_json::to_string_pretty(&legacy).unwrap(),
+    )
+    .unwrap();
+}
+
+#[test]
+fn summary_tracks_every_play_shadow_even_if_not_taken_and_dedupes() {
+    let fake = FakeServer::start(market_router());
+    let dir = tempdir().unwrap();
+    let env = fake.env(dir.path());
+
+    // Generate current slates for two strategies via CLI (future session ->
+    // shadow status PENDING, but still recorded in the ledger).
+    let dm = run_json(&["daily-mover", "--json"], &env, None);
+    let rs = run_json(&["ride-sell", "--json"], &env, None);
+    let dm_n = dm["slate"]["plays"].as_array().unwrap().len() as i64;
+    let rs_n = rs["slate"]["plays"].as_array().unwrap().len() as i64;
+    assert!(dm_n > 0 && rs_n > 0);
+
+    write_seeded_past_slates(dir.path());
+
+    let sum = run_json(&["summary", "--json"], &env, None);
+    assert_eq!(sum["as_of_date"].as_str().unwrap().len(), 10);
+    let strategies = sum["strategies"].as_array().unwrap();
+    assert_eq!(strategies.len(), 3);
+    let ids: Vec<&str> = strategies.iter().map(|x| s(x, "id")).collect();
+    assert_eq!(ids, vec!["seven_plays", "daily_mover", "ride_sell"]);
+    for st in strategies {
+        assert!(st["metrics"]["plays_tracked"].as_i64().unwrap() >= 1);
+        assert!(st["current_slate"].is_object());
+        assert!(!s(st, "description").is_empty());
+    }
+
+    let dm_st = &strategies[1];
+    let dm_m = &dm_st["metrics"];
+    // Current session's dm_n plays (pending) + seeded filled + seeded no-entry.
+    assert_eq!(dm_m["plays_tracked"].as_i64().unwrap(), dm_n + 2);
+    assert!(dm_m["pending"].as_i64().unwrap() >= dm_n);
+    assert_eq!(dm_m["no_entry"].as_i64().unwrap(), 1);
+    assert!(dm_m["entered"].as_i64().unwrap() >= 1);
+    assert!(dm_m["closed"].as_i64().unwrap() >= 1);
+    // Filled seeded play closed in profit (stop never touched, targets above).
+    assert!(dm_m["wins"].as_i64().unwrap() >= 1, "metrics: {dm_m}");
+    assert!(dm_m["win_rate_pct"].as_f64().unwrap() > 0.0);
+    assert!(dm_m["avg_r"].as_f64().unwrap() > 0.0);
+    assert!(
+        dm_m["hypothetical_account_pct_at_1pct_risk"]
+            .as_f64()
+            .unwrap()
+            > 0.0
+    );
+    assert!(dm_m["hypothetical_usd_on_10k"].as_f64().unwrap() > 0.0);
+    // Pending plays are excluded from closed stats; no_entry excluded from win rate.
+    assert_eq!(dm_m["win_rate_pct"].as_f64().unwrap(), 100.0);
+    let recent = dm_st["recent_plays"].as_array().unwrap();
+    assert!(recent.iter().any(|r| s(r, "status") == "NO_ENTRY"));
+    assert!(recent
+        .iter()
+        .any(|r| s(r, "status").starts_with("CLOSED_") && r["r_multiple"].as_f64().unwrap() > 0.0));
+
+    // Legacy playbooks/ file was backfilled into the seven_plays ledger.
+    let seven = &strategies[0];
+    assert!(seven["metrics"]["plays_tracked"].as_i64().unwrap() >= 1);
+    assert!(seven["metrics"]["no_entry"].as_i64().unwrap() >= 1);
+
+    // Overall aggregates the strategies.
+    let overall = &sum["overall"];
+    let overall_tracked = overall["plays_tracked"].as_i64().unwrap();
+    let sum_tracked: i64 = strategies
+        .iter()
+        .map(|x| x["metrics"]["plays_tracked"].as_i64().unwrap())
+        .sum();
+    assert_eq!(overall_tracked, sum_tracked);
+    assert_eq!(sum["risk_model"]["risk_per_play_pct"], 1.0);
+
+    // Static summary HTML is saved and links every strategy page.
+    let summary_html = dir.path().join("strategies/summary.html");
+    assert!(summary_html.exists());
+    let html = std::fs::read_to_string(&summary_html).unwrap();
+    assert!(html.contains("Strategy"));
+    assert!(html.contains("performance"));
+    assert!(html.contains("7 Plays"));
+    assert!(html.contains("Daily Mover"));
+    assert!(html.contains("Ride &amp; Sell"));
+    assert!(html.contains("../playbooks/latest.html"));
+    assert!(html.contains("daily_mover/latest.html"));
+    assert!(html.contains("ride_sell/latest.html"));
+    assert!(html.contains("Shadow"));
+    assert!(html.contains("not investment advice"));
+
+    // Calling summary again does not duplicate ledger records.
+    let sum2 = run_json(&["summary", "--json"], &env, None);
+    assert_eq!(sum2["overall"]["plays_tracked"], overall_tracked);
+    let dm_ledger =
+        std::fs::read_to_string(dir.path().join("strategies/daily_mover/ledger.jsonl")).unwrap();
+    assert_eq!(
+        dm_ledger.lines().filter(|l| !l.trim().is_empty()).count() as i64,
+        dm_n + 2
+    );
+
+    // Text output.
+    let (code, out, err) = run_bin(&["summary"], &env, None);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("STRATEGY SUMMARY"));
+    assert!(out.contains("Daily Mover"));
+    assert!(out.contains("Ride & Sell"));
+    assert!(out.contains("Shadow performance only"));
+    let (code, _, err) = run_bin(&["summary", "--nope"], &env, None);
+    assert_eq!(code, 2);
+    assert!(err.contains("unknown summary option"));
+}
+
+// ---------- MCP tools ----------
+
+#[test]
+fn mcp_strategy_tools_generate_and_summarize() {
+    let fake = FakeServer::start(market_router());
+    let dir = tempdir().unwrap();
+    let env = fake.env(dir.path());
+    let lines = vec![
+        req(
+            1,
+            "initialize",
+            json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "test", "version": "0"}}),
+        ),
+        req(2, "tools/list", json!({})),
+        call(3, "daily_mover_playbook", json!({"refresh": false})),
+        call(4, "daily_mover_playbook", json!({"refresh": true})),
+        call(5, "ride_sell_playbook", json!({})),
+        call(6, "strategy_summary", json!({})),
+        call(7, "daily_mover_playbook", json!({"refresh": "not-a-bool"})),
+    ];
+    let stdout = lines.join("\n") + "\n";
+    let (code, out, err) = run_bin(&["serve", "--quiet"], &env, Some(&stdout));
+    assert_eq!(code, 0, "{err}");
+    let by_id: std::collections::HashMap<u64, Value> = out
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| serde_json::from_str::<Value>(l).unwrap())
+        .map(|v| (v["id"].as_u64().unwrap(), v))
+        .collect();
+    let names: Vec<&str> = by_id[&2]["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    for n in [
+        "daily_mover_playbook",
+        "ride_sell_playbook",
+        "strategy_summary",
+    ] {
+        assert!(names.contains(&n), "missing MCP tool {n}");
+    }
+    assert_eq!(names.len(), 32);
+
+    let dm = &by_id[&3]["result"]["structuredContent"];
+    assert_eq!(by_id[&3]["result"]["isError"], false);
+    assert_eq!(dm["strategy_id"], "daily_mover");
+    assert_eq!(dm["generated_now"], true);
+    assert!(!dm["slate"]["plays"].as_array().unwrap().is_empty());
+    assert!(
+        dm["performance"]["metrics"]["plays_tracked"]
+            .as_i64()
+            .unwrap()
+            >= 1
+    );
+    // Refresh returns generated_now true; the saved slate itself is reused
+    // only when refresh is false.
+    let dm_refresh = &by_id[&4]["result"]["structuredContent"];
+    assert_eq!(dm_refresh["generated_now"], true);
+
+    let rs = &by_id[&5]["result"]["structuredContent"];
+    assert_eq!(by_id[&5]["result"]["isError"], false);
+    assert_eq!(rs["strategy_id"], "ride_sell");
+    assert!(!rs["slate"]["plays"].as_array().unwrap().is_empty());
+    assert_eq!(rs["performance"]["id"], "ride_sell");
+
+    let sum = &by_id[&6]["result"]["structuredContent"];
+    assert_eq!(by_id[&6]["result"]["isError"], false);
+    assert_eq!(sum["strategies"].as_array().unwrap().len(), 3);
+    assert!(sum["overall"]["plays_tracked"].as_i64().unwrap() >= 2);
+    assert!(sum["summary_html"]
+        .as_str()
+        .unwrap()
+        .ends_with("summary.html"));
+    assert!(Path::new(sum["summary_html"].as_str().unwrap()).exists());
+
+    assert_eq!(by_id[&7]["result"]["isError"], true);
+    let _ = lines;
+}
+
+// ---------- Dashboard ----------
+
+#[test]
+fn dashboard_strategy_pages_nav_and_apis() {
+    let fake = FakeServer::start(market_router());
+    let dir = tempdir().unwrap();
+    let env = fake.env(dir.path());
+    let mut cmd = bin_command(&env);
+    cmd.args(["dashboard", "--port", "0"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = cmd.spawn().expect("spawn dashboard");
+    let stdout = child.stdout.take().unwrap();
+    let mut reader = BufReader::new(stdout);
+    let mut url = String::new();
+    for _ in 0..10 {
+        let mut line = String::new();
+        let n = reader.read_line(&mut line).expect("read dashboard stdout");
+        assert!(n > 0, "dashboard exited before printing its URL");
+        if let Some(u) = line.trim().strip_prefix("7 Plays dashboard: ") {
+            url = u.to_string();
+            break;
+        }
+    }
+    assert!(url.starts_with("http://127.0.0.1:"), "unexpected URL {url}");
+    let addr = url
+        .trim_start_matches("http://")
+        .trim_end_matches('/')
+        .to_string();
+
+    // 7 Plays page keeps the existing content and now has navigation.
+    let (status, ctype, body) = http_req(&addr, "GET", "/");
+    assert_eq!(status, 200);
+    assert!(ctype.contains("text/html"));
+    assert!(body.contains("Your <span>7 plays</span>"));
+    assert_eq!(body.matches("data-play=").count(), 7);
+    assert!(body.contains("href=\"/daily-mover\""));
+    assert!(body.contains("href=\"/ride-sell\""));
+    assert!(body.contains("href=\"/summary\""));
+    assert!(body.contains("Shadow performance"));
+    assert!(body.contains("nav-active") || body.contains("class=\"active\""));
+
+    // Daily Mover page.
+    let (status, _, body) = http_req(&addr, "GET", "/daily-mover");
+    assert_eq!(status, 200);
+    assert!(body.contains("Daily <span>Mover</span>"));
+    assert!(body.contains("15:50 ET"));
+    assert!(body.contains("Shadow performance — Daily Mover"));
+    assert!(body.contains("class=\"active\">Daily Mover"));
+    assert!(body.contains("data-play="));
+
+    // Ride & Sell page.
+    let (status, _, body) = http_req(&addr, "GET", "/ride-sell");
+    assert_eq!(status, 200);
+    assert!(body.contains("Ride <span>&amp; Sell</span>"));
+    assert!(body.contains("15:40 ET"));
+    assert!(body.contains("Shadow performance — Ride &amp; Sell"));
+    assert!(body.contains("class=\"active\">Ride &amp; Sell"));
+    assert!(body.contains("data-play="));
+
+    // Strategy summary page.
+    let (status, _, body) = http_req(&addr, "GET", "/summary");
+    assert_eq!(status, 200);
+    assert!(body.contains("Strategy <span>performance</span>"));
+    assert!(body.contains("All strategies combined"));
+    assert!(body.contains("Daily Mover"));
+    assert!(body.contains("Ride &amp; Sell"));
+    assert!(body.contains("7 Plays"));
+    assert!(body.contains("href=\"/daily-mover\""));
+    assert!(body.contains("class=\"active\">Strategy Summary"));
+
+    // JSON APIs.
+    let (status, ctype, body) = http_req(&addr, "GET", "/api/daily-mover");
+    assert_eq!(status, 200);
+    assert!(ctype.contains("application/json"));
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["ok"], true);
+    assert_eq!(v["strategy_id"], "daily_mover");
+    assert!(!v["slate"]["plays"].as_array().unwrap().is_empty());
+    assert!(v["review"]["plays"].is_array());
+    assert!(v["performance"]["metrics"].is_object());
+
+    let (status, _, body) = http_req(&addr, "GET", "/api/ride-sell");
+    assert_eq!(status, 200);
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["ok"], true);
+    assert_eq!(v["strategy_id"], "ride_sell");
+    assert!(!v["slate"]["plays"].as_array().unwrap().is_empty());
+
+    let (status, _, body) = http_req(&addr, "GET", "/api/summary");
+    assert_eq!(status, 200);
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["strategies"].as_array().unwrap().len(), 3);
+    assert!(v["overall"]["plays_tracked"].as_i64().unwrap() >= 2);
+
+    // POST /refresh regenerates all three strategies.
+    let (status, _, body) = http_req(&addr, "POST", "/refresh");
+    assert_eq!(status, 200, "refresh body: {body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["ok"], true);
+    assert_eq!(v["plays"], 7);
+    assert!(v["strategies"]["daily_mover"].as_i64().unwrap() >= 1);
+    assert!(v["strategies"]["ride_sell"].as_i64().unwrap() >= 1);
+
+    // Unknown route still 404.
+    let (status, _, _) = http_req(&addr, "GET", "/nope");
+    assert_eq!(status, 404);
+
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+// ---------- Robinhood MCP connection panel ----------
+
+#[test]
+fn dashboard_robinhood_connect_panel_and_api() {
+    let fake = FakeServer::start(market_router());
+    let dir = tempdir().unwrap();
+    let env = fake.env(dir.path());
+    let mut cmd = bin_command(&env);
+    cmd.args(["dashboard", "--port", "0"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = cmd.spawn().expect("spawn dashboard");
+    let stdout = child.stdout.take().unwrap();
+    let mut reader = BufReader::new(stdout);
+    let mut url = String::new();
+    for _ in 0..10 {
+        let mut line = String::new();
+        let n = reader.read_line(&mut line).expect("read dashboard stdout");
+        assert!(n > 0, "dashboard exited before printing its URL");
+        if let Some(u) = line.trim().strip_prefix("7 Plays dashboard: ") {
+            url = u.to_string();
+            break;
+        }
+    }
+    let addr = url
+        .trim_start_matches("http://")
+        .trim_end_matches('/')
+        .to_string();
+
+    // Page has the visible Robinhood button + modal on every strategy page.
+    for path in ["/", "/daily-mover", "/ride-sell"] {
+        let (status, _, body) = http_req(&addr, "GET", path);
+        assert_eq!(status, 200, "GET {path}");
+        assert!(
+            body.contains("id=\"robinhood-btn\""),
+            "{path} missing Robinhood button"
+        );
+        assert!(
+            body.contains("Connect Robinhood"),
+            "{path} missing button label"
+        );
+        assert!(
+            body.contains("id=\"robinhood-modal\""),
+            "{path} missing modal"
+        );
+        assert!(
+            body.contains("Official Trading MCP"),
+            "{path} missing Trading MCP copy"
+        );
+        assert!(body.contains("/api/robinhood"), "{path} missing API call");
+    }
+    // Static summary page stays script-free of the modal.
+    let (status, _, body) = http_req(&addr, "GET", "/summary");
+    assert_eq!(status, 200);
+    assert!(!body.contains("robinhood-modal"));
+
+    // API returns probe + setup instructions, without needing any Robinhood login.
+    let (status, ctype, body) = http_req(&addr, "GET", "/api/robinhood");
+    assert_eq!(status, 200);
+    assert!(ctype.contains("application/json"));
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["ok"], true);
+    assert_eq!(v["public_market_data"]["active"], true);
+    assert_eq!(v["public_market_data"]["login_required"], false);
+    let off = &v["official_trading_mcp"];
+    assert_eq!(off["probe_ok"], true, "probe failed: {body}");
+    assert_eq!(off["reachable"], true);
+    assert_eq!(off["http_status"], 401);
+    assert_eq!(off["auth_required"], true);
+    assert_eq!(off["signed_in_here"], false);
+    let endpoint = off["endpoint"].as_str().unwrap();
+    assert!(endpoint.ends_with("/mcp/trading"), "{endpoint}");
+    assert!(off["oauth"]["authorization_server"].is_object());
+    assert!(off["official_docs"].as_array().unwrap().len() >= 2);
+
+    let steps = v["steps"].as_array().unwrap();
+    assert!(steps.len() >= 4);
+    let steps_txt = serde_json::to_string(steps).unwrap();
+    assert!(steps_txt.contains("Sign in right here"));
+    assert!(steps_txt.contains("read-only"));
+    assert!(v["safety"].as_array().unwrap().len() >= 3);
+    assert!(v["safety"].to_string().contains("never asks for or sees"));
+
+    let cl = &v["client_config"]["claude_code"];
+    let add_inv = cl["add_investor"].as_str().unwrap();
+    assert!(
+        add_inv.starts_with("claude mcp add investor -- "),
+        "{add_inv}"
+    );
+    let add_rh = cl["add_robinhood"].as_str().unwrap();
+    assert!(add_rh.starts_with("claude mcp add robinhood-trading --transport http "));
+    assert!(add_rh.ends_with(endpoint));
+    let cfg_json = &v["client_config"]["mcp_json_example"]["mcpServers"];
+    assert!(cfg_json["investor"]["command"].as_str().unwrap().len() > 3);
+    assert_eq!(cfg_json["robinhood-trading"]["type"], "http");
+    assert_eq!(cfg_json["robinhood-trading"]["url"], endpoint);
+    assert!(v["client_config"]["claude_desktop"]
+        .as_str()
+        .unwrap()
+        .contains(endpoint));
+
+    // Re-check endpoint also works via POST.
+    let (status, _, body) = http_req(&addr, "POST", "/api/robinhood/check");
+    assert_eq!(status, 200);
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["official_trading_mcp"]["reachable"], true);
+
+    // The panel starts signed out and writes no credentials/secrets on open.
+    let conn = &v["app_connection"];
+    assert_eq!(conn["signed_in"], false);
+    assert_eq!(conn["auth_status"], "Not signed in");
+    assert_eq!(conn["read_only_only"], true);
+    assert_eq!(conn["tools_count"], 0);
+    let home_str = dir.path().to_string_lossy().to_string();
+    assert!(!Path::new(&format!("{home_str}/secrets.json")).exists());
+    assert!(!Path::new(&format!("{home_str}/site_tokens.json")).exists());
+
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+fn http_post_json(addr: &str, path: &str, body: &str) -> (u16, String, String) {
+    let mut stream = TcpStream::connect(addr).expect("connect dashboard");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(30)))
+        .unwrap();
+    let req = format!(
+        "POST {path} HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        body.len(),
+        body
+    );
+    stream.write_all(req.as_bytes()).unwrap();
+    let mut buf = String::new();
+    stream.read_to_string(&mut buf).unwrap();
+    let (head, body) = buf.split_once("\r\n\r\n").unwrap_or(("", buf.as_str()));
+    let status = head
+        .lines()
+        .next()
+        .and_then(|l| l.split_whitespace().nth(1))
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
+    (status, head.to_string(), body.to_string())
+}
+
+fn pct_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).to_string()
+}
+
+fn query_param_owned(url: &str, key: &str) -> Option<String> {
+    let q = url.split_once('?')?.1;
+    q.split('&').find_map(|p| {
+        let (k, v) = p.split_once('=')?;
+        if k == key {
+            Some(pct_decode(v))
+        } else {
+            None
+        }
+    })
+}
+
+#[test]
+fn dashboard_robinhood_in_app_oauth_read_only_calls_refresh_and_logout() {
+    let fake = FakeServer::start(market_router());
+    let dir = tempdir().unwrap();
+    let mut env = fake.env(dir.path());
+    env.push(("INVESTOR_NO_BROWSER".into(), "1".into()));
+    let mut cmd = bin_command(&env);
+    cmd.args(["dashboard", "--port", "0"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = cmd.spawn().expect("spawn dashboard");
+    let stdout = child.stdout.take().unwrap();
+    let mut reader = BufReader::new(stdout);
+    let mut url = String::new();
+    for _ in 0..10 {
+        let mut line = String::new();
+        let n = reader.read_line(&mut line).expect("read dashboard stdout");
+        assert!(n > 0, "dashboard exited before printing its URL");
+        if let Some(u) = line.trim().strip_prefix("7 Plays dashboard: ") {
+            url = u.to_string();
+            break;
+        }
+    }
+    let addr = url
+        .trim_start_matches("http://")
+        .trim_end_matches('/')
+        .to_string();
+
+    // Page exposes the in-app sign-in UI, not just external commands.
+    let (status, _, page) = http_req(&addr, "GET", "/");
+    assert_eq!(status, 200);
+    assert!(page.contains("rhConnect"));
+    assert!(page.contains("Sign in with Robinhood"));
+    assert!(page.contains("callRhTool"));
+    assert!(page.contains("/api/robinhood/connect"));
+    assert!(page.contains("/api/robinhood/call"));
+
+    // Signed out initially; read-only call refuses with a sign-in hint.
+    let (status, _, body) = http_req(&addr, "GET", "/api/robinhood");
+    assert_eq!(status, 200);
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["app_connection"]["signed_in"], false);
+    let (status, _, body) =
+        http_post_json(&addr, "/api/robinhood/call", r#"{"tool":"get_accounts"}"#);
+    assert_eq!(status, 400);
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["ok"], false);
+    assert!(
+        v["error"].as_str().unwrap().contains("not signed in"),
+        "{body}"
+    );
+
+    // Start the in-app OAuth flow.
+    let (status, _, body) = http_post_json(&addr, "/api/robinhood/connect", "{}");
+    assert_eq!(status, 200, "connect failed: {body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["ok"], true);
+    assert_eq!(v["browser_opened"], false);
+    assert_eq!(v["site"]["login"]["status"], "waiting");
+    let auth_url = v["auth_url"].as_str().unwrap().to_string();
+    assert!(
+        auth_url.starts_with(&format!("{}/oauth?", fake.base)),
+        "{auth_url}"
+    );
+    assert!(auth_url.contains("response_type=code"));
+    assert!(auth_url.contains("code_challenge_method=S256"));
+    assert!(auth_url.contains("client_id=test-client-id"));
+    assert!(!auth_url.contains("test-refresh-token"));
+
+    // Simulate the browser landing on the loopback callback.
+    let redirect = query_param_owned(&auth_url, "redirect_uri").expect("redirect_uri");
+    let state = query_param_owned(&auth_url, "state").expect("state");
+    assert!(redirect.starts_with("http://127.0.0.1:"), "{redirect}");
+    let hostport = redirect
+        .strip_prefix("http://")
+        .unwrap()
+        .split('/')
+        .next()
+        .unwrap()
+        .to_string();
+    let mut cb = TcpStream::connect(&hostport).expect("connect callback listener");
+    cb.set_read_timeout(Some(Duration::from_secs(15))).unwrap();
+    write!(
+        cb,
+        "GET /callback?code=fake-code&state={state} HTTP/1.1\r\nHost: {hostport}\r\nConnection: close\r\n\r\n"
+    )
+    .unwrap();
+    let mut cb_resp = String::new();
+    cb.read_to_string(&mut cb_resp).unwrap();
+    assert!(cb_resp.starts_with("HTTP/1.1 200"), "{cb_resp}");
+    assert!(cb_resp.contains("Signed in to Robinhood"), "{cb_resp}");
+
+    // Wait for the background exchange + tools/list to finish.
+    let mut signed = false;
+    let mut last = Value::Null;
+    for _ in 0..80 {
+        std::thread::sleep(Duration::from_millis(80));
+        let (_, _, body) = http_req(&addr, "GET", "/api/robinhood");
+        assert!(
+            !body.contains("test-access-token") && !body.contains("test-refresh-token"),
+            "API leaked OAuth tokens: {body}"
+        );
+        let v: Value = serde_json::from_str(&body).unwrap();
+        last = v;
+        if last["app_connection"]["signed_in"]
+            .as_bool()
+            .unwrap_or(false)
+            && last["app_connection"]["tools_count"].as_i64().unwrap_or(0) == 8
+        {
+            signed = true;
+            break;
+        }
+    }
+    assert!(signed, "sign-in did not complete: {last}");
+    let conn = &last["app_connection"];
+    assert_eq!(conn["login"]["status"], "done");
+    assert!(conn["auth_status"]
+        .as_str()
+        .unwrap()
+        .starts_with("Signed in"));
+    let tools = conn["tools"].as_array().unwrap();
+    let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
+    assert!(names.contains(&"get_accounts"));
+    assert!(names.contains(&"get_equity_positions"));
+    assert!(names.contains(&"get_portfolio"));
+    assert!(names.contains(&"place_equity_order"));
+    let acct = tools.iter().find(|t| t["name"] == "get_accounts").unwrap();
+    assert_eq!(acct["read_only"], true);
+    let order = tools
+        .iter()
+        .find(|t| t["name"] == "place_equity_order")
+        .unwrap();
+    assert_eq!(order["read_only"], false);
+
+    // Tokens are stored owner-only, separate from provider secrets.
+    let token_path = dir.path().join("site_tokens.json");
+    assert!(token_path.exists());
+    let tokens_text = std::fs::read_to_string(&token_path).unwrap();
+    assert!(tokens_text.contains("test-access-token"));
+    assert!(tokens_text.contains("test-refresh-token"));
+    assert!(dir.path().join("sites.json").exists());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&token_path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+    assert!(!dir.path().join("secrets.json").exists());
+
+    // Read-only tools run right from the app.
+    let (status, _, body) =
+        http_post_json(&addr, "/api/robinhood/call", r#"{"tool":"get_accounts"}"#);
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["ok"], true);
+    assert!(v["text"].as_str().unwrap().contains("TEST123"));
+    let (status, _, body) = http_post_json(
+        &addr,
+        "/api/robinhood/call",
+        r#"{"tool":"get_equity_positions","arguments":{"account_number":"TEST123456"}}"#,
+    );
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    let ptxt = v["text"].as_str().unwrap();
+    assert!(ptxt.contains("AAPL") && ptxt.contains("100.00"), "{ptxt}");
+
+    // Write / trading tools are refused and never sent to Robinhood.
+    let before_calls = fake
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|r| r.contains("/mcp/trading"))
+        .count();
+    let (status, _, body) = http_post_json(
+        &addr,
+        "/api/robinhood/call",
+        r#"{"tool":"place_equity_order","arguments":{"symbol":"AAPL","side":"buy","quantity":"1"}}"#,
+    );
+    assert_eq!(status, 400, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["ok"], false);
+    assert!(
+        v["error"]
+            .as_str()
+            .unwrap()
+            .contains("not marked read-only"),
+        "{body}"
+    );
+    let after_calls = fake
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|r| r.contains("/mcp/trading"))
+        .count();
+    assert_eq!(
+        before_calls, after_calls,
+        "refused write tool must not contact the MCP endpoint"
+    );
+    // Bad args/tool are clean 400s.
+    let (status, _, _) = http_post_json(&addr, "/api/robinhood/call", r#"{"tool":"nope"}"#);
+    assert_eq!(status, 400);
+    let (status, _, _) = http_post_json(
+        &addr,
+        "/api/robinhood/call",
+        r#"{"tool":"get_accounts","arguments":[]}"#,
+    );
+    assert_eq!(status, 400);
+    let (status, _, _) = http_post_json(&addr, "/api/robinhood/call", "not-json");
+    assert_eq!(status, 400);
+
+    // Expired access token refreshes automatically using the refresh token.
+    let mut stored: Value = serde_json::from_str(&tokens_text).unwrap();
+    stored["robinhood"]["expires_at"] = json!(1);
+    std::fs::write(&token_path, serde_json::to_string_pretty(&stored).unwrap()).unwrap();
+    let (status, _, body) = http_post_json(&addr, "/api/robinhood/refresh-tools", "{}");
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["ok"], true);
+    assert_eq!(v["tools_count"], 8);
+    let refreshed: Value =
+        serde_json::from_str(&std::fs::read_to_string(&token_path).unwrap()).unwrap();
+    assert_eq!(
+        refreshed["robinhood"]["access_token"],
+        "refreshed-access-token"
+    );
+    assert_eq!(
+        refreshed["robinhood"]["refresh_token"],
+        "test-refresh-token"
+    );
+    assert!(refreshed["robinhood"]["expires_at"].as_u64().unwrap() > 1_700_000_000);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&token_path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+    // The refreshed token keeps working for read-only calls.
+    let (status, _, body) =
+        http_post_json(&addr, "/api/robinhood/call", r#"{"tool":"get_accounts"}"#);
+    assert_eq!(status, 200, "{body}");
+
+    // Sign out removes stored tokens and locks calls again.
+    let (status, _, body) = http_post_json(&addr, "/api/robinhood/logout", "{}");
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["ok"], true);
+    assert_eq!(v["removed"], true);
+    assert_eq!(v["site"]["signed_in"], false);
+    assert!(!token_path.exists());
+    let (status, _, body) =
+        http_post_json(&addr, "/api/robinhood/call", r#"{"tool":"get_accounts"}"#);
+    assert_eq!(status, 400);
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert!(v["error"].as_str().unwrap().contains("not signed in"));
+
+    // OAuth endpoints were actually exercised on the fake server.
+    let reqs = fake.requests.lock().unwrap().clone();
+    assert!(reqs.iter().any(|r| r.contains("/oauth/register")));
+    assert!(reqs.iter().any(|r| r.contains("/oauth2/token")));
+
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+fn dashboard_start(env: &[(String, String)]) -> (std::process::Child, String) {
+    let mut cmd = bin_command(env);
+    cmd.args(["dashboard", "--port", "0"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = cmd.spawn().expect("spawn dashboard");
+    let stdout = child.stdout.take().unwrap();
+    let mut reader = BufReader::new(stdout);
+    let mut url = String::new();
+    for _ in 0..10 {
+        let mut line = String::new();
+        let n = reader.read_line(&mut line).expect("read dashboard stdout");
+        assert!(n > 0, "dashboard exited before printing its URL");
+        if let Some(u) = line.trim().strip_prefix("7 Plays dashboard: ") {
+            url = u.to_string();
+            break;
+        }
+    }
+    assert!(url.starts_with("http://127.0.0.1:"), "unexpected URL {url}");
+    let addr = url
+        .trim_start_matches("http://")
+        .trim_end_matches('/')
+        .to_string();
+    (child, addr)
+}
+
+fn dashboard_fake_sign_in(addr: &str) {
+    let (status, _, body) = http_post_json(addr, "/api/robinhood/connect", "{}");
+    assert_eq!(status, 200, "connect failed: {body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    let auth_url = v["auth_url"].as_str().unwrap().to_string();
+    let redirect = query_param_owned(&auth_url, "redirect_uri").expect("redirect_uri");
+    let state = query_param_owned(&auth_url, "state").expect("state");
+    let hostport = redirect
+        .strip_prefix("http://")
+        .unwrap()
+        .split('/')
+        .next()
+        .unwrap()
+        .to_string();
+    let mut cb = TcpStream::connect(&hostport).expect("connect callback listener");
+    cb.set_read_timeout(Some(Duration::from_secs(15))).unwrap();
+    write!(
+        cb,
+        "GET /callback?code=fake-code&state={state} HTTP/1.1\r\nHost: {hostport}\r\nConnection: close\r\n\r\n"
+    )
+    .unwrap();
+    let mut cb_resp = String::new();
+    cb.read_to_string(&mut cb_resp).unwrap();
+    assert!(cb_resp.starts_with("HTTP/1.1 200"), "{cb_resp}");
+    let mut signed = false;
+    for _ in 0..80 {
+        std::thread::sleep(Duration::from_millis(80));
+        let (_, _, body) = http_req(addr, "GET", "/api/robinhood");
+        let v: Value = serde_json::from_str(&body).unwrap();
+        if v["app_connection"]["signed_in"].as_bool().unwrap_or(false)
+            && v["app_connection"]["tools_count"].as_i64().unwrap_or(0) == 8
+        {
+            signed = true;
+            break;
+        }
+    }
+    assert!(signed, "fake OAuth sign-in did not finish");
+}
+
+#[test]
+fn robinhood_investing_screen_overview_accounts_coverage_and_not_managed() {
+    let fake = FakeServer::start(market_router());
+    let dir = tempdir().unwrap();
+    let mut env = fake.env(dir.path());
+    env.push(("INVESTOR_NO_BROWSER".into(), "1".into()));
+    let (mut child, addr) = dashboard_start(&env);
+
+    // Page shell, nav tab and API wiring.
+    let (status, ctype, page) = http_req(&addr, "GET", "/robinhood");
+    assert_eq!(status, 200);
+    assert!(ctype.contains("text/html"));
+    assert!(page.contains("Robinhood <span>investing</span> &amp; MCP control room"));
+    assert!(page.contains("id=\"rh-page-root\""));
+    assert!(page.contains("id=\"rh-tool-search\""));
+    assert!(page.contains("/api/robinhood/overview"));
+    assert!(page.contains("What the Robinhood MCP manages"));
+    assert!(page.contains("NOT managed by the Robinhood MCP"));
+    assert!(page.contains("class=\"active\">Robinhood"));
+    // Nav on other pages now links to the Robinhood screen.
+    let (_, _, home) = http_req(&addr, "GET", "/");
+    assert!(home.contains("href=\"/robinhood\""));
+    assert!(home.contains(">Robinhood</a>"));
+
+    // Unsigned overview: not connected, static not-managed map already present.
+    let (status, _, body) = http_req(&addr, "GET", "/api/robinhood/overview");
+    assert_eq!(status, 200);
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["ok"], true);
+    assert_eq!(v["connected"], false);
+    assert_eq!(v["accounts"].as_array().unwrap().len(), 0);
+    let nm = v["not_managed"].as_array().unwrap();
+    assert!(nm.len() >= 6);
+    let nm_txt = serde_json::to_string(nm).unwrap();
+    assert!(nm_txt.contains("Daily strategies"));
+    assert!(nm_txt.contains("Placing or cancelling real orders"));
+    assert!(nm_txt.contains("Deposits, withdrawals, transfers"));
+    assert!(nm_txt.contains("Shadow performance"));
+
+    // Sign in through the in-app OAuth flow, then load the overview.
+    dashboard_fake_sign_in(&addr);
+    let body = {
+        let (status, _, b) = http_req(&addr, "GET", "/api/robinhood/overview");
+        assert_eq!(status, 200);
+        b
+    };
+    assert!(!body.contains("test-access-token") && !body.contains("test-refresh-token"));
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["ok"], true);
+    assert_eq!(v["connected"], true);
+    assert_eq!(v["connection"]["signed_in"], true);
+
+    let accounts = v["accounts"].as_array().unwrap();
+    assert_eq!(accounts.len(), 2);
+    let mcp = accounts
+        .iter()
+        .find(|a| a["agentic_allowed"] == true)
+        .expect("agentic account");
+    assert_eq!(mcp["nickname"], "MCP");
+    assert_eq!(mcp["account_mask"], "••••3456");
+    assert!(mcp["account_number"].as_str().unwrap().ends_with("3456"));
+    assert_eq!(mcp["portfolio"]["total_value"], 150.0);
+    assert_eq!(mcp["portfolio"]["cash"], 50.0);
+    assert_eq!(mcp["portfolio"]["buying_power"], 50.0);
+    assert_eq!(mcp["portfolio"]["equity_value"], 100.0);
+    assert_eq!(mcp["human_must_approve_trades"], true);
+    assert_eq!(mcp["pending_approvals_count"], 1);
+    assert_eq!(mcp["pending_approval_titles"][0], "Buy 1 AAPL");
+    let pos = &mcp["positions"][0];
+    assert_eq!(pos["symbol"], "AAPL");
+    assert_eq!(pos["quantity"], 2.0);
+    assert_eq!(pos["average_buy_price"], 100.0);
+    assert_eq!(pos["last_price"], 125.0);
+    assert_eq!(pos["market_value"], 250.0);
+    assert_eq!(pos["unrealized_pnl"], 50.0);
+    assert_eq!(pos["unrealized_pnl_pct"], 25.0);
+
+    let default_acct = accounts
+        .iter()
+        .find(|a| a["is_default"] == true)
+        .expect("default account");
+    assert_eq!(default_acct["agentic_allowed"], false);
+    assert_eq!(default_acct["account_mask"], "••••9888");
+    assert_eq!(default_acct["portfolio"]["total_value"], 300.0);
+    assert!(default_acct["positions"].as_array().unwrap().is_empty());
+
+    let flat = v["positions"].as_array().unwrap();
+    assert_eq!(flat.len(), 1);
+    assert_eq!(flat[0]["symbol"], "AAPL");
+    assert!(flat[0]["account_label"].as_str().unwrap().contains("MCP"));
+
+    // Coverage map: read-only vs write tools, runnable only read-only.
+    let cov = &v["coverage"];
+    assert_eq!(cov["total_tools"], 8);
+    assert_eq!(cov["read_only_tools"], 6);
+    assert_eq!(cov["write_tools"], 2);
+    let cats = cov["categories"].as_array().unwrap();
+    let by_id: std::collections::HashMap<&str, &Value> = cats
+        .iter()
+        .map(|c| (c["id"].as_str().unwrap(), c))
+        .collect();
+    let accts_cat = by_id["accounts"];
+    assert_eq!(accts_cat["runnable_in_app"], true);
+    assert_eq!(accts_cat["read_only_count"], 2);
+    assert_eq!(by_id["positions_orders"]["read_only_count"], 1);
+    assert_eq!(by_id["approvals"]["read_only_count"], 2);
+    assert_eq!(by_id["market_data"]["read_only_count"], 1);
+    let trading = by_id["trading"];
+    assert_eq!(trading["mode"], "write");
+    assert_eq!(trading["runnable_in_app"], false);
+    assert_eq!(trading["write_count"], 2);
+    let trading_names = trading["tools"].to_string();
+    assert!(trading_names.contains("place_equity_order"));
+    assert!(trading_names.contains("cancel_equity_order"));
+
+    // The overview's read-only tool surface still refuses trading tools.
+    let (status, _, body) = http_post_json(
+        &addr,
+        "/api/robinhood/call",
+        r#"{"tool":"place_equity_order","arguments":{"symbol":"AAPL","side":"buy","quantity":"1"}}"#,
+    );
+    assert_eq!(status, 400);
+    assert!(body.contains("not marked read-only"));
+
+    // Sign out -> overview flips back to disconnected and clears accounts.
+    let (status, _, _) = http_post_json(&addr, "/api/robinhood/logout", "{}");
+    assert_eq!(status, 200);
+    let (_, _, body) = http_req(&addr, "GET", "/api/robinhood/overview");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["connected"], false);
+    assert!(v["accounts"].as_array().unwrap().is_empty());
+
+    let _ = child.kill();
+    let _ = child.wait();
+}

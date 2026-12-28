@@ -1,0 +1,35 @@
+//! investor-mcp — local-first market research, prediction-market scanning,
+//! backtesting, risk analytics and paper trading exposed over MCP.
+//!
+//! Nothing in this crate places real trades. Public market data is fetched
+//! read-only; paper trades are stored in a local simulated ledger.
+
+#![recursion_limit = "512"]
+
+pub mod analysis;
+pub mod backtest;
+pub mod cli;
+pub mod config;
+pub mod daily_mover;
+pub mod dashboard;
+pub mod guide;
+pub mod http;
+pub mod indicators;
+pub mod mcp;
+pub mod models;
+pub mod news;
+pub mod options;
+pub mod paper;
+pub mod performance;
+pub mod playbook;
+pub mod playbook_html;
+pub mod prediction;
+pub mod research;
+pub mod ride_sell;
+pub mod risk;
+pub mod robinhood;
+pub mod sentiment;
+pub mod sites;
+pub mod strategies;
+pub mod tools;
+pub mod util;

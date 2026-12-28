@@ -1,0 +1,2099 @@
+//! Standalone HTML renderer for the daily 7 Plays slate (no external assets or
+//! CDN dependencies; works as a saved file or behind the local dashboard).
+
+use crate::playbook::{price_str, session_status_label, Slot};
+use crate::util::truncate_chars;
+use serde_json::Value;
+use std::collections::HashMap;
+
+const CSS: &str = r#"
+:root{--bg:#070b14;--panel:#0e1728;--panel2:#121e34;--line:rgba(148,163,184,.16);--text:#e8effc;--muted:#8ea3c2;--green:#34d399;--red:#fb7185;--amber:#fbbf24;--blue:#60a5fa;--violet:#a78bfa}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,Helvetica,Arial,sans-serif;line-height:1.45;-webkit-font-smoothing:antialiased;background:radial-gradient(1100px 600px at 10% -10%,rgba(52,211,153,.11),transparent 60%),radial-gradient(900px 500px at 100% 0%,rgba(96,165,250,.13),transparent 55%),var(--bg)}
+.wrap{max-width:1520px;margin:0 auto;padding:24px 20px 56px}
+a{color:var(--blue)}
+.hero{border:1px solid var(--line);border-radius:22px;padding:20px 22px 18px;background:linear-gradient(135deg,rgba(18,30,52,.92),rgba(9,14,26,.82));box-shadow:0 24px 70px rgba(0,0,0,.35)}
+.topline{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+.brand{font-size:11px;letter-spacing:.18em;font-weight:800;color:#9fb3d1}
+.brand span{color:var(--green);margin:0 5px}
+.brand em{font-style:normal;color:var(--blue);background:rgba(96,165,250,.1);border:1px solid rgba(96,165,250,.3);padding:3px 8px;border-radius:999px;margin-left:6px}
+.hero-actions{display:flex;gap:8px;flex-wrap:wrap}
+button{font:inherit;cursor:pointer;border-radius:999px;border:1px solid var(--line);background:rgba(148,163,184,.08);color:var(--text);font-size:12px;font-weight:700;padding:8px 13px;transition:.15s ease}
+button:hover{background:rgba(148,163,184,.16);border-color:rgba(148,163,184,.35)}
+button.primary{background:linear-gradient(135deg,#34d399,#22d3ee);color:#04221a;border:none}
+button.primary:hover{filter:brightness(1.07);background:linear-gradient(135deg,#34d399,#22d3ee)}
+button:disabled{opacity:.6;cursor:wait}
+.hero-main{display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap;align-items:flex-end}
+.eyebrow{font-size:11px;letter-spacing:.13em;text-transform:uppercase;color:var(--muted);margin:0 0 6px;font-weight:700}
+h1{font-size:clamp(28px,4.2vw,46px);line-height:1.04;margin:0 0 10px;letter-spacing:-.025em;font-weight:850}
+h1 span{background:linear-gradient(90deg,#34d399,#60a5fa);-webkit-background-clip:text;background-clip:text;color:transparent}
+.lede{max-width:760px;margin:0;color:#b8c7e0;font-size:14px}
+.regime{min-width:220px;border:1px solid var(--line);border-radius:14px;padding:11px 14px;background:rgba(255,255,255,.03);display:flex;flex-direction:column;gap:2px}
+.regime-k{font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);font-weight:700}
+.regime b{font-size:20px;letter-spacing:.02em}
+.regime small{font-size:11px;color:var(--muted)}
+.regime-risk_on{border-color:rgba(52,211,153,.45);box-shadow:inset 0 0 0 1px rgba(52,211,153,.1)}
+.regime-risk_on b{color:var(--green)}
+.regime-cautious{border-color:rgba(251,191,36,.4)}
+.regime-cautious b{color:var(--amber)}
+.regime-risk_off{border-color:rgba(251,113,133,.45)}
+.regime-risk_off b{color:var(--red)}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+.chip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:rgba(148,163,184,.07);border-radius:999px;padding:5px 10px;font-size:11px;color:#c3d2ea}
+.chip b{color:var(--text);font-weight:700}
+.pill-green{color:var(--green);border-color:rgba(52,211,153,.4);background:rgba(52,211,153,.09)}
+.pill-amber{color:var(--amber);border-color:rgba(251,191,36,.35);background:rgba(251,191,36,.08)}
+.pill-blue{color:var(--blue);border-color:rgba(96,165,250,.4);background:rgba(96,165,250,.09)}
+.pill-muted{color:var(--muted)}
+.pill-red{color:var(--red);border-color:rgba(251,113,133,.4);background:rgba(251,113,133,.09)}
+.timeline{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:14px}
+.tl{border:1px solid var(--line);border-radius:13px;padding:10px 12px;background:rgba(7,11,20,.45);display:flex;justify-content:space-between;align-items:center;gap:10px}
+.tl-main b{display:block;font-size:13px}
+.tl-main span{font-size:11px;color:var(--muted)}
+.tl-count{font-size:11px;font-weight:800;color:var(--blue);white-space:nowrap;border:1px solid rgba(96,165,250,.35);background:rgba(96,165,250,.08);border-radius:999px;padding:4px 8px}
+.banner{margin:14px 0 0;border-radius:14px;padding:11px 14px;font-size:12.5px;border:1px solid rgba(96,165,250,.3);background:rgba(96,165,250,.08);color:#cfe0fb}
+.banner b{color:#fff}
+.banner.amber{border-color:rgba(251,191,36,.35);background:rgba(251,191,36,.07);color:#f6e3b0}
+.board{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;align-items:start;margin-top:18px}
+.col{background:linear-gradient(180deg,rgba(15,23,42,.72),rgba(9,14,26,.5));border:1px solid var(--line);border-radius:20px;padding:11px}
+.colhead{padding:6px 8px 12px;display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
+.colhead h2{margin:0;font-size:17px;letter-spacing:-.01em}
+.colhead p{margin:2px 0 0;font-size:11px;color:var(--muted)}
+.colnum{font-size:11px;font-weight:800;color:var(--blue);background:rgba(96,165,250,.1);border:1px solid rgba(96,165,250,.3);border-radius:999px;padding:4px 9px;white-space:nowrap}
+.play{background:linear-gradient(180deg,var(--panel2),var(--panel));border:1px solid var(--line);border-radius:16px;padding:13px 13px 11px;margin-bottom:11px;position:relative;overflow:hidden}
+.play:last-child{margin-bottom:0}
+.play:before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--blue)}
+.play.grade-a:before{background:var(--green)}
+.play.grade-b:before{background:var(--blue)}
+.play.grade-c:before{background:var(--amber)}
+.playtop{display:flex;align-items:flex-start;gap:9px}
+.rank{font-size:11px;font-weight:800;color:var(--muted);background:rgba(148,163,184,.1);border:1px solid var(--line);border-radius:9px;padding:4px 7px;min-width:30px;text-align:center;margin-top:3px}
+.symwrap{flex:1;min-width:0}
+.sym{font-size:24px;font-weight:850;letter-spacing:.3px;line-height:1.05}
+.badges{display:flex;flex-wrap:wrap;gap:4px;margin-top:5px}
+.badge{font-size:9px;font-weight:800;letter-spacing:.07em;border-radius:999px;padding:3px 7px;border:1px solid var(--line);color:#c4d3ea;background:rgba(148,163,184,.08);white-space:nowrap}
+.badge.style{color:#d8c9ff;border-color:rgba(167,139,250,.35);background:rgba(167,139,250,.09)}
+.badge.long{color:var(--green);border-color:rgba(52,211,153,.35);background:rgba(52,211,153,.08)}
+.badge.hedge{color:var(--amber);border-color:rgba(251,191,36,.4);background:rgba(251,191,36,.09)}
+.scorebox{text-align:right;flex-shrink:0}
+.gradeletter{display:inline-flex;align-items:center;justify-content:center;width:27px;height:27px;border-radius:9px;font-size:13px;font-weight:850;border:1px solid var(--line)}
+.grade-a .gradeletter{color:#052e21;background:linear-gradient(135deg,#34d399,#6ee7b7);border:none}
+.grade-b .gradeletter{color:#10233f;background:linear-gradient(135deg,#60a5fa,#93c5fd);border:none}
+.grade-c .gradeletter{color:#33240a;background:linear-gradient(135deg,#fbbf24,#fcd34d);border:none}
+.conv{font-size:10px;color:var(--muted);margin-top:3px;font-weight:700}
+.live{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:10px 0 8px;border:1px solid var(--line);border-radius:10px;padding:6px 8px;font-size:11px;background:rgba(148,163,184,.05);color:#c7d5ea}
+.live .dot{width:7px;height:7px;border-radius:50%;background:currentColor;box-shadow:0 0 8px currentColor;flex-shrink:0}
+.live .lstatus{font-weight:800;letter-spacing:.02em}
+.live .lp{margin-left:auto;font-variant-numeric:tabular-nums;color:#e3edfc;font-weight:700}
+.live .lp small{color:var(--muted);font-weight:500}
+.live-go{color:var(--green);border-color:rgba(52,211,153,.4);background:rgba(52,211,153,.09)}
+.live-win{color:var(--blue);border-color:rgba(96,165,250,.4);background:rgba(96,165,250,.09)}
+.live-stop{color:var(--red);border-color:rgba(251,113,133,.4);background:rgba(251,113,133,.09)}
+.live-wait{color:var(--amber);border-color:rgba(251,191,36,.35);background:rgba(251,191,36,.07)}
+.live-muted{color:var(--muted)}
+.action{font-size:12px;line-height:1.4;border-radius:10px;padding:8px 9px;margin-bottom:9px;border:1px solid rgba(96,165,250,.25);background:rgba(96,165,250,.07);color:#d2e2fb}
+.action b{color:#fff;letter-spacing:.02em}
+.action.go{border-color:rgba(52,211,153,.4);background:rgba(52,211,153,.09);color:#d6fbee}
+.action.stop{border-color:rgba(251,113,133,.4);background:rgba(251,113,133,.09);color:#ffe0e6}
+.action.wait{border-color:rgba(251,191,36,.3);background:rgba(251,191,36,.06);color:#f5e7c1}
+.action.muted{border-color:var(--line);background:rgba(148,163,184,.06);color:#c3d1e7}
+.thesis{font-size:12.5px;color:#c6d4ea;margin:0 0 10px}
+.levels{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:8px}
+.lvl{border:1px solid var(--line);border-radius:10px;padding:6px 8px;background:rgba(255,255,255,.025);display:flex;flex-direction:column;gap:1px;min-width:0}
+.lvl span{font-size:9px;letter-spacing:.09em;text-transform:uppercase;color:var(--muted);font-weight:800}
+.lvl b{font-size:15px;font-variant-numeric:tabular-nums;letter-spacing:.01em;line-height:1.18}
+.lvl small{font-size:10px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lvl.stop b{color:var(--red)}
+.lvl.t1 b{color:var(--green)}
+.lvl.t2 b{color:var(--blue)}
+.facts{display:grid;grid-template-columns:1fr 1fr;gap:5px 10px;font-size:11px;color:var(--muted);margin-bottom:8px}
+.facts div{display:flex;flex-direction:column;min-width:0}
+.facts span{font-size:9px;letter-spacing:.08em;text-transform:uppercase;font-weight:800;color:#7388a6}
+.facts b{color:#d9e5f7;font-weight:650;font-size:11.5px}
+details{border-top:1px dashed var(--line);padding-top:7px;margin-top:7px;font-size:11.5px;color:#c4d2e8}
+summary{cursor:pointer;color:#b9c9e2;font-weight:700;font-size:11px;letter-spacing:.02em;list-style-position:outside}
+summary:hover{color:#fff}
+.dbody{padding:6px 2px 2px;color:#bccbe2;font-size:11.5px}
+.dbody p{margin:0 0 6px}
+.dbody ol,.dbody ul{margin:4px 0 4px 16px;padding:0}
+.dbody li{margin:0 0 4px}
+.tag{display:inline-block;font-size:9px;font-weight:800;letter-spacing:.05em;border-radius:6px;padding:2px 5px;margin:0 3px 3px 0;border:1px solid var(--line);color:#bcd0ee;background:rgba(148,163,184,.08)}
+.tag.pos{color:var(--green);border-color:rgba(52,211,153,.35)}
+.tag.neg{color:var(--red);border-color:rgba(251,113,133,.35)}
+.hint{border:1px dashed var(--line);border-radius:10px;padding:7px 8px;background:rgba(7,11,20,.45);margin-top:8px;font-size:10.5px;color:var(--muted);display:flex;gap:8px;align-items:flex-start;justify-content:space-between}
+.hint code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:10px;color:#b9cbe6;word-break:break-all;line-height:1.4}
+.copy{flex-shrink:0;padding:4px 8px;font-size:10px;border-radius:8px}
+.checks{display:flex;flex-wrap:wrap;gap:11px;align-items:center;margin-top:9px;padding-top:8px;border-top:1px solid var(--line);font-size:11px;color:var(--muted)}
+.checks label{display:inline-flex;align-items:center;gap:5px;cursor:pointer;user-select:none}
+.checks input{accent-color:var(--green);width:14px;height:14px;margin:0}
+.foot{margin-top:24px;padding-top:14px;border-top:1px solid var(--line);font-size:11.5px;color:var(--muted);display:flex;flex-direction:column;gap:6px}
+.foot b{color:#c9d7ee}
+.foot code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:rgba(148,163,184,.1);border-radius:5px;padding:1px 5px;color:#b9cbe6}
+.empty{padding:30px;text-align:center;color:var(--muted)}
+.toast{position:fixed;left:50%;bottom:22px;transform:translate(-50%,20px);opacity:0;pointer-events:none;background:#0b1526;border:1px solid var(--line);color:#fff;padding:9px 14px;border-radius:999px;font-size:12px;transition:.2s ease;z-index:50}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+@media(max-width:1120px){.board{grid-template-columns:1fr}.timeline{grid-template-columns:1fr}.wrap{padding:16px 13px 44px}.hero{padding:16px}}
+@media(max-width:520px){.levels{grid-template-columns:1fr 1fr}.facts{grid-template-columns:1fr 1fr}.sym{font-size:22px}.hero-actions{width:100%}}
+.ai-panel{margin-top:16px;border:1px solid rgba(167,139,250,.28);border-radius:20px;background:linear-gradient(180deg,rgba(24,22,48,.72),rgba(9,14,26,.55));padding:14px 16px}
+.ai-panel .panel-head{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap;margin-bottom:10px}
+.ai-panel h2{margin:0;font-size:17px;letter-spacing:-.01em}
+.ai-panel .panel-head p{margin:3px 0 0;font-size:11.5px;color:var(--muted);max-width:900px}
+.ai-models{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.ai-model{border:1px solid var(--line);border-radius:13px;padding:10px 11px;background:rgba(7,11,20,.45);min-width:0}
+.ai-model.failed{border-color:rgba(251,113,133,.35)}
+.ai-model-head{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:6px;font-size:11.5px}
+.ai-model-head b{font-size:12.5px}
+.ai-model-id{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:9.5px;color:var(--muted);word-break:break-all}
+.ai-model p{margin:0 0 6px;font-size:11.5px;color:#cbd8ec}
+.ai-model .err{color:#ffc7d0}
+.ai-strategy{border:1px solid rgba(167,139,250,.35);background:rgba(167,139,250,.09);border-radius:10px;padding:7px 8px;margin:6px 0;font-size:11px;color:#e6deff;line-height:1.42}
+.ai-strategy span{display:block;font-size:9px;letter-spacing:.1em;text-transform:uppercase;font-weight:850;color:#c4b5fd;margin-bottom:2px}
+.ai-cites{margin-top:5px;font-size:10px;color:var(--muted);line-height:1.6}
+.ai-cites a{color:#9ec5ff;text-decoration:none;margin-right:7px}
+.verdict{display:inline-block;font-size:9.5px;font-weight:850;letter-spacing:.06em;border-radius:999px;padding:3px 7px;border:1px solid var(--line);white-space:nowrap}
+.verdict.v-confirm{color:var(--green);border-color:rgba(52,211,153,.4);background:rgba(52,211,153,.1)}
+.verdict.v-caution{color:var(--amber);border-color:rgba(251,191,36,.4);background:rgba(251,191,36,.1)}
+.verdict.v-avoid{color:var(--red);border-color:rgba(251,113,133,.45);background:rgba(251,113,133,.1)}
+.verdict.v-unknown,.verdict.v-error{color:var(--muted)}
+.airesearch{margin:9px 0 9px;border:1px solid rgba(167,139,250,.28);background:rgba(167,139,250,.055);border-radius:11px;padding:8px 9px}
+.ai-head{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:5px}
+.ai-title{font-size:9.5px;letter-spacing:.11em;text-transform:uppercase;font-weight:850;color:#c4b5fd}
+.ai-avg{font-size:10px;color:var(--muted)}
+.ai-row{padding:6px 0;border-top:1px dashed rgba(148,163,184,.16);font-size:11px}
+.ai-row:first-of-type{border-top:none;padding-top:0}
+.ai-row-head{display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin-bottom:3px}
+.ai-row-head b{font-size:11px}
+.ai-row .ai-model{color:var(--muted);font-size:9.5px;font-family:ui-monospace,Menlo,monospace}
+.ai-conf{margin-left:auto;color:#c7d5eb;font-weight:700;font-size:10.5px}
+.ai-row p{margin:2px 0 3px;color:#c7d5ec;font-size:11px;line-height:1.42}
+.ai-list{font-size:10.5px;color:var(--muted);margin:3px 0 0}
+.ai-list span{font-size:8.5px;letter-spacing:.09em;text-transform:uppercase;font-weight:850;color:#7c91b0;margin-right:4px}
+.ai-list ul{margin:2px 0 0 14px;padding:0}
+.ai-list li{margin:1px 0;color:#bccbe2}
+@media(max-width:1120px){.ai-models{grid-template-columns:1fr}}
+
+.modal{position:fixed;inset:0;background:rgba(2,6,16,.76);display:flex;align-items:flex-start;justify-content:center;padding:34px 16px;overflow:auto;z-index:60;backdrop-filter:blur(4px)}
+.modal[hidden]{display:none!important}
+.modal-card{max-width:880px;width:100%;background:linear-gradient(180deg,#121f37,#0b1322);border:1px solid var(--line);border-radius:20px;padding:20px 20px 16px;box-shadow:0 30px 90px rgba(0,0,0,.55)}
+.modal-head{display:flex;justify-content:space-between;gap:14px;align-items:flex-start;margin-bottom:8px}
+.modal-head h2{margin:0 0 4px;font-size:20px;letter-spacing:-.01em}
+.modal-sub{margin:0;font-size:12px;color:var(--muted);max-width:640px}
+.key-row{border:1px solid var(--line);border-radius:14px;padding:11px 12px;margin:10px 0;background:rgba(7,11,20,.45)}
+.key-row-head{display:flex;flex-wrap:wrap;gap:7px;align-items:center;margin-bottom:4px}
+.key-row-head b{font-size:14px}
+.kstatus{font-size:10px;font-weight:800;border-radius:999px;padding:3px 8px;border:1px solid var(--line);white-space:nowrap}
+.kstatus.ok{color:var(--green);border-color:rgba(52,211,153,.4);background:rgba(52,211,153,.1)}
+.kstatus.need{color:var(--amber);border-color:rgba(251,191,36,.4);background:rgba(251,191,36,.1)}
+.key-hint{font-size:11px;color:var(--muted);margin:4px 0 8px;line-height:1.45}
+.key-controls{display:flex;flex-wrap:wrap;gap:7px;align-items:center}
+.key-input,.model-input{flex:1;min-width:210px;border:1px solid var(--line);background:#070c16;color:var(--text);border-radius:10px;padding:8px 10px;font:inherit;font-size:12px}
+.model-input{flex:0 1 280px;min-width:180px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11px}
+.key-input:focus,.model-input:focus{outline:none;border-color:rgba(96,165,250,.65);box-shadow:0 0 0 3px rgba(96,165,250,.14)}
+.ktest{font-size:11.5px;margin-top:7px;line-height:1.45}
+.ktest.ok{color:var(--green)}
+.ktest.fail{color:var(--red)}
+.kmsg{font-size:12px;margin-top:9px;min-height:18px;line-height:1.45}
+.kmsg.ok{color:var(--green)}
+.kmsg.fail{color:var(--red)}
+.modal-actions{display:flex;flex-wrap:wrap;gap:9px;align-items:center;margin-top:10px}
+.srlabel{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+
+.nav{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 14px}
+.nav a{text-decoration:none;color:#b9c9e2;font-size:12px;font-weight:750;border:1px solid var(--line);background:rgba(15,23,42,.65);padding:8px 13px;border-radius:999px}
+.nav a:hover{color:#fff;border-color:rgba(148,163,184,.4)}
+.nav a.active{color:#04221a;background:linear-gradient(135deg,#34d399,#22d3ee);border-color:transparent}
+.perf-panel{margin-top:16px;border:1px solid rgba(96,165,250,.3);border-radius:18px;background:linear-gradient(180deg,rgba(16,30,54,.72),rgba(9,14,26,.55));padding:14px 16px}
+.perf-head{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap;margin-bottom:10px}
+.perf-head h2{margin:0 0 3px;font-size:16px}
+.perf-head p{margin:0;font-size:11.5px;color:var(--muted);max-width:760px}
+.btn-link{display:inline-block;text-decoration:none;color:#04221a;background:linear-gradient(135deg,#34d399,#22d3ee);font-weight:800;font-size:11.5px;border-radius:999px;padding:7px 12px;white-space:nowrap}
+.btn-link:hover{filter:brightness(1.07)}
+.btn-link.ghost{background:rgba(148,163,184,.1);color:#d7e3f7;border:1px solid var(--line)}
+.perf-grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px}
+.pstat{border:1px solid var(--line);border-radius:11px;padding:8px 9px;background:rgba(7,11,20,.45);min-width:0}
+.pstat span{display:block;font-size:9px;letter-spacing:.09em;text-transform:uppercase;color:var(--muted);font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pstat b{display:block;font-size:17px;font-variant-numeric:tabular-nums;margin-top:2px}
+.pstat small{display:block;font-size:9.5px;color:var(--muted)}
+.strategy-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:15px;margin-top:18px}
+.strategy-card{border:1px solid var(--line);border-radius:18px;background:linear-gradient(180deg,rgba(18,30,52,.8),rgba(9,14,26,.62));padding:15px 15px 13px;display:flex;flex-direction:column;gap:9px;min-width:0}
+.strategy-card h2{margin:0;font-size:19px;letter-spacing:-.01em}
+.strategy-card .desc{margin:0;font-size:11.5px;color:#b8c7e0;line-height:1.45}
+.strategy-card .slate-line{font-size:11px;color:var(--muted);border:1px dashed var(--line);border-radius:9px;padding:6px 8px;background:rgba(7,11,20,.35)}
+.strategy-card .slate-line b{color:#dbe7f8}
+.strategy-card .perf-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+.strategy-card .pstat b{font-size:15px}
+.ptable{width:100%;border-collapse:collapse;font-size:10.5px;margin-top:4px}
+.ptable th{text-align:left;color:var(--muted);font-size:8.5px;text-transform:uppercase;letter-spacing:.08em;padding:3px 4px;border-bottom:1px solid var(--line);font-weight:800}
+.ptable td{padding:4px 4px;border-bottom:1px dashed rgba(148,163,184,.13);font-variant-numeric:tabular-nums;vertical-align:top}
+.st-win{color:var(--green);font-weight:800}
+.st-loss{color:var(--red);font-weight:800}
+.st-open{color:var(--blue);font-weight:800}
+.st-pending{color:var(--amber);font-weight:800}
+.st-muted{color:var(--muted);font-weight:700}
+.summary-note{font-size:11px;color:var(--muted);margin-top:14px;line-height:1.5}
+@media(max-width:1120px){.strategy-grid{grid-template-columns:1fr}.perf-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:520px){.perf-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+.rh-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:4px}
+.rh-card{border:1px solid var(--line);border-radius:12px;padding:11px 12px;background:rgba(7,11,20,.45);min-width:0}
+.rh-card h3{margin:0 0 4px;font-size:13px;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.rh-card p{margin:0;font-size:11.5px;color:var(--muted);line-height:1.45}
+.rh-status{display:inline-flex;align-items:center;gap:5px;font-size:10px;font-weight:800;padding:2px 8px;border-radius:999px;border:1px solid var(--line);white-space:nowrap}
+.rh-status.ok{color:var(--green);border-color:rgba(52,211,153,.4)}
+.rh-status.warn{color:var(--amber);border-color:rgba(251,191,36,.4)}
+.rh-list{margin:6px 0 0;padding-left:18px;font-size:11.5px;line-height:1.5;color:#cbd7ec}
+.rh-list li{margin-bottom:4px}
+.rh-section{margin-top:11px}
+.rh-section h3{margin:0 0 4px;font-size:12px;letter-spacing:.05em;text-transform:uppercase;color:var(--muted)}
+.code{position:relative;background:#060b15;border:1px solid var(--line);border-radius:9px;padding:8px 58px 8px 10px;font:11px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;color:#cfe1ff;white-space:pre-wrap;word-break:break-word;margin:5px 0}
+.code button{position:absolute;top:5px;right:6px;font-size:10px;padding:3px 7px}
+.rh-tool{border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin:6px 0;background:rgba(7,11,20,.35)}
+.rh-tool summary{cursor:pointer;font-size:12px;line-height:1.5}
+.rh-tool p{margin:6px 0}
+.rh-tool-list{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.rh-result{white-space:pre-wrap;word-break:break-word;max-height:260px;overflow:auto;margin:6px 0 0;font:11px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;background:#060b15;border:1px solid var(--line);border-radius:8px;padding:8px;color:#cfe1ff}
+@media(max-width:720px){.rh-grid{grid-template-columns:1fr}}
+@media print{.ai-panel{border-color:#bbb;background:#fff}.ai-model{background:#fff;border-color:#bbb;color:#111}.ai-row p,.ai-model p{color:#222}}
+@media print{body{background:#fff;color:#111}.wrap{max-width:none;padding:0}.hero,.col,.play,.banner,.action,.lvl,.live{border-color:#bbb;background:#fff;color:#111;box-shadow:none}.lede,.thesis,.dbody,.facts,.chip,.colhead p,.lvl small,.lvl span,.facts span,.hint,.checks{color:#333}.gradeletter{color:#000}.hero-actions,.checks,.copy,.hint button{display:none}h1 span,.regime b{color:#111;-webkit-text-fill-color:#111}details{color:#111}.board{grid-template-columns:1fr}.timeline{grid-template-columns:1fr 1fr 1fr}}
+"#;
+
+fn esc(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 8);
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+fn n(v: &Value, path: &[&str]) -> f64 {
+    let mut cur = v;
+    for key in path {
+        match cur.get(*key) {
+            Some(x) => cur = x,
+            None => return 0.0,
+        }
+    }
+    cur.as_f64().unwrap_or(0.0)
+}
+
+fn s<'a>(v: &'a Value, path: &[&str]) -> &'a str {
+    let mut cur = v;
+    for key in path {
+        match cur.get(*key) {
+            Some(x) => cur = x,
+            None => return "",
+        }
+    }
+    cur.as_str().unwrap_or("")
+}
+
+fn pct(x: f64) -> String {
+    format!("{x:+.2}%")
+}
+
+fn pprice(x: f64) -> String {
+    format!("${}", price_str(x))
+}
+
+fn status_label(status: &str) -> &'static str {
+    match status {
+        "SCHEDULED" => "Scheduled",
+        "UPCOMING" => "Upcoming window",
+        "WAIT_TRIGGER" => "Waiting for trigger",
+        "WAIT_PULLBACK" => "Waiting for pullback",
+        "BELOW_ZONE" => "Watching support",
+        "IN_ZONE" => "In entry zone",
+        "ENTRY_TRIGGERED" => "Trigger hit",
+        "TARGET_1_HIT" => "Target 1 reached",
+        "TARGET_2_HIT" => "Target 2 reached",
+        "STOP_HIT" => "Stop hit",
+        "WINDOW_CLOSED" => "Window closed",
+        "UNKNOWN" => "Quote unavailable",
+        "PAST_SESSION" => "Past session",
+        _ => "Scheduled",
+    }
+}
+
+fn status_tone(status: &str) -> &'static str {
+    match status {
+        "IN_ZONE" | "ENTRY_TRIGGERED" => "go",
+        "TARGET_1_HIT" | "TARGET_2_HIT" => "win",
+        "STOP_HIT" => "stop",
+        "UPCOMING" | "WAIT_TRIGGER" | "WAIT_PULLBACK" | "BELOW_ZONE" | "SCHEDULED" => "wait",
+        "UNKNOWN" => "muted",
+        _ => "muted",
+    }
+}
+
+fn session_pill_class(status: &str) -> &'static str {
+    match status {
+        "MARKET_OPEN" => "pill-green",
+        "PRE_SESSION" | "PRE_MARKET" => "pill-amber",
+        "AFTER_CLOSE" => "pill-muted",
+        "PAST_SESSION" => "pill-red",
+        _ => "pill-muted",
+    }
+}
+
+fn render_ai_block(research_for: Option<&Vec<Value>>, consensus: Option<&Value>) -> String {
+    let Some(entries) = research_for else {
+        return String::new();
+    };
+    if entries.is_empty() {
+        return String::new();
+    }
+    let mut h = String::new();
+    h.push_str("<div class=\"airesearch\"><div class=\"ai-head\"><span class=\"ai-title\">AI research</span>");
+    if let Some(c) = consensus {
+        let v = s(c, &["verdict"]);
+        if !v.is_empty() && v != "UNKNOWN" {
+            h.push_str(&format!(
+                "<span class=\"verdict v-{}\">Consensus: {}</span><span class=\"ai-avg\">avg confidence {:.0}</span>",
+                esc(&v.to_lowercase()),
+                esc(v),
+                n(c, &["avg_confidence"])
+            ));
+        }
+    }
+    h.push_str("</div>");
+    for e in entries {
+        let v = s(e, &["verdict"]);
+        let vlow = v.to_lowercase();
+        let conf = e["confidence"]
+            .as_i64()
+            .map(|x| format!("{x}/100"))
+            .unwrap_or_else(|| "n/a".into());
+        h.push_str(&format!(
+            "<div class=\"ai-row\"><div class=\"ai-row-head\"><span class=\"verdict v-{}\">{}</span><b>{}</b><span class=\"ai-model\">{}</span><span class=\"ai-conf\">{}</span></div>",
+            esc(&vlow),
+            esc(v),
+            esc(s(e, &["label"])),
+            esc(s(e, &["model"])),
+            esc(&conf)
+        ));
+        let summary = s(e, &["summary"]);
+        if !summary.is_empty() {
+            h.push_str(&format!("<p>{}</p>", esc(summary)));
+        }
+        let risks = e["risks"].as_array().cloned().unwrap_or_default();
+        if !risks.is_empty() {
+            h.push_str("<div class=\"ai-list\"><span>Risks</span><ul>");
+            for r in risks.iter().take(3) {
+                h.push_str(&format!("<li>{}</li>", esc(r.as_str().unwrap_or(""))));
+            }
+            h.push_str("</ul></div>");
+        }
+        let cats = e["catalysts_or_news"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        if !cats.is_empty() {
+            h.push_str("<div class=\"ai-list\"><span>Catalysts / news</span><ul>");
+            for c in cats.iter().take(3) {
+                h.push_str(&format!("<li>{}</li>", esc(c.as_str().unwrap_or(""))));
+            }
+            h.push_str("</ul></div>");
+        }
+        h.push_str("</div>");
+    }
+    h.push_str("</div>");
+    h
+}
+
+fn render_card(
+    play: &Value,
+    live: Option<&Value>,
+    research_for: Option<&Vec<Value>>,
+    consensus: Option<&Value>,
+) -> String {
+    let id = s(play, &["id"]);
+    let rank = play["rank"].as_u64().unwrap_or(0);
+    let symbol = s(play, &["symbol"]);
+    let grade = s(play, &["grade"]);
+    let grade_low = grade.to_lowercase();
+    let style = s(play, &["style"]);
+    let style_cls = style.to_lowercase().replace('_', "-");
+    let direction = s(play, &["direction"]);
+    let dir_low = direction.to_lowercase();
+    let asset = s(play, &["asset_type"]);
+    let conviction = play["conviction"].as_f64().unwrap_or(0.0);
+    let thesis = s(play, &["thesis"]);
+    let entry_type = s(play, &["entry", "type"]);
+    let entry_low = n(play, &["entry", "low"]);
+    let entry_high = n(play, &["entry", "high"]);
+    let trigger = play["entry"]["trigger"].as_f64();
+    let reference = n(play, &["entry", "reference"]);
+    let stop = n(play, &["stop"]);
+    let stop_pct = n(play, &["stop_pct_from_entry"]);
+    let t1 = n(play, &["target_1"]);
+    let t2 = n(play, &["target_2"]);
+    let rr1 = n(play, &["reward_risk_t1"]);
+    let rr2 = n(play, &["reward_risk_t2"]);
+    let upside1 = n(play, &["upside_to_t1_pct"]);
+    let upside2 = n(play, &["upside_to_t2_pct"]);
+    let timing = s(play, &["timing"]);
+    let exit_by = s(play, &["exit_by"]);
+    let shares = n(play, &["sizing_example", "shares"]);
+    let position_value = n(play, &["sizing_example", "position_value"]);
+    let risk_dollars = n(play, &["sizing_example", "risk_dollars"]);
+    let account = n(play, &["sizing_example", "account_size"]);
+    let risk_pct = n(play, &["sizing_example", "risk_pct"]);
+    let entry_rule = s(play, &["entry", "instructions"]);
+    let confirmation = s(play, &["confirmation"]);
+    let invalidation = s(play, &["invalidation"]);
+    let risk_notes = s(play, &["risk_notes"]);
+    let paper_hint = s(play, &["paper_hint"]);
+
+    let status = live.map(|l| s(l, &["status"])).unwrap_or("UNKNOWN");
+    let tone = status_tone(status);
+    let action_now = live
+        .map(|l| s(l, &["action_now"]))
+        .filter(|x| !x.is_empty())
+        .unwrap_or(
+            "Live status unavailable — follow the plan levels and check your broker before acting.",
+        );
+    let live_price = live.and_then(|l| l["current_price"].as_f64());
+    let live_change = live.and_then(|l| l["change_pct"].as_f64());
+    let quote_time = live.map(|l| s(l, &["quote_updated_at"])).unwrap_or("");
+
+    let entry_zone_title = match entry_type {
+        "STOP_BREAKOUT" => format!(
+            "Buy-stop trigger {} · zone {}–{}",
+            trigger.map(pprice).unwrap_or_else(|| "—".into()),
+            pprice(entry_low),
+            pprice(entry_high)
+        ),
+        _ => format!("Buy-limit {}–{}", pprice(entry_low), pprice(entry_high)),
+    };
+    let entry_small = match entry_type {
+        "STOP_BREAKOUT" => format!(
+            "trigger {}",
+            trigger.map(pprice).unwrap_or_else(|| "—".into())
+        ),
+        "LIMIT_SUPPORT" => "limit after stabilization".to_string(),
+        _ => format!("reference {}", pprice(reference)),
+    };
+
+    let mut h = String::new();
+    h.push_str(&format!(
+        "<article class=\"play grade-{gl}\" data-play=\"{id}\">",
+        gl = esc(&grade_low),
+        id = esc(id)
+    ));
+    h.push_str("<div class=\"playtop\">");
+    h.push_str(&format!("<div class=\"rank\">#{rank}</div>"));
+    h.push_str("<div class=\"symwrap\">");
+    h.push_str(&format!("<div class=\"sym\">{}</div>", esc(symbol)));
+    h.push_str("<div class=\"badges\">");
+    h.push_str(&format!(
+        "<span class=\"badge style style-{sc}\">{st}</span>",
+        sc = esc(&style_cls),
+        st = esc(&style.replace('_', " "))
+    ));
+    h.push_str(&format!(
+        "<span class=\"badge {dl}\">{dt}</span>",
+        dl = esc(&dir_low),
+        dt = esc(direction)
+    ));
+    h.push_str(&format!(
+        "<span class=\"badge\">{}</span>",
+        esc(&asset.replace('_', " "))
+    ));
+    h.push_str("</div></div>");
+    h.push_str(&format!(
+        "<div class=\"scorebox\"><div class=\"gradeletter\">{}</div><div class=\"conv\">{} conviction</div></div>",
+        esc(grade),
+        esc(&format!("{conviction:.1}"))
+    ));
+    h.push_str("</div>");
+
+    // Live status row
+    h.push_str(&format!("<div class=\"live live-{tone}\"><span class=\"dot\"></span><span class=\"lstatus\">{}</span>", esc(status_label(status))));
+    match live_price {
+        Some(p) => {
+            let change = live_change
+                .map(|c| format!(" <small>({})</small>", pct(c)))
+                .unwrap_or_default();
+            h.push_str(&format!(
+                "<span class=\"lp\">{}{}</span>",
+                esc(&pprice(p)),
+                change
+            ));
+        }
+        None => h.push_str("<span class=\"lp\">live price n/a</span>"),
+    }
+    h.push_str("</div>");
+
+    // Action now
+    h.push_str(&format!(
+        "<div class=\"action {tone}\"><b>Do now:</b> {}</div>",
+        esc(action_now)
+    ));
+
+    // Optional AI research verdicts for this play
+    h.push_str(&render_ai_block(research_for, consensus));
+
+    // Thesis
+    h.push_str(&format!("<p class=\"thesis\">{}</p>", esc(thesis)));
+
+    // Levels
+    h.push_str("<div class=\"levels\">");
+    h.push_str(&format!(
+        "<div class=\"lvl\"><span>Entry</span><b>{}</b><small>{}</small></div>",
+        esc(&entry_zone_title),
+        esc(&entry_small)
+    ));
+    h.push_str(&format!(
+        "<div class=\"lvl stop\"><span>Stop loss</span><b>{}</b><small>−{:.2}% from entry</small></div>",
+        esc(&pprice(stop)),
+        stop_pct
+    ));
+    h.push_str(&format!(
+        "<div class=\"lvl t1\"><span>Target 1 · sell 50%</span><b>{}</b><small>{:.1}R · {}</small></div>",
+        esc(&pprice(t1)),
+        rr1,
+        esc(&pct(upside1))
+    ));
+    h.push_str(&format!(
+        "<div class=\"lvl t2\"><span>Target 2 · runner</span><b>{}</b><small>{:.1}R · {}</small></div>",
+        esc(&pprice(t2)),
+        rr2,
+        esc(&pct(upside2))
+    ));
+    h.push_str("</div>");
+
+    // Facts grid
+    let entry_type_label = s(play, &["entry", "type_label"]);
+    h.push_str("<div class=\"facts\">");
+    h.push_str(&format!(
+        "<div><span>Timing window</span><b>{} · {}</b></div>",
+        esc(s(play, &["slot_label"])),
+        esc(timing)
+    ));
+    h.push_str(&format!(
+        "<div><span>Order type</span><b>{}</b></div>",
+        esc(entry_type_label)
+    ));
+    h.push_str(&format!(
+        "<div><span>Hard exit by (7 days)</span><b>{} · 15:30 ET</b></div>",
+        esc(exit_by)
+    ));
+    h.push_str(&format!(
+        "<div><span>Example size · risk ${:.0} ({:.0}% of ${:.0})</span><b>{:.2} sh · ${:.2}</b></div>",
+        risk_dollars,
+        risk_pct,
+        account,
+        shares,
+        position_value
+    ));
+    h.push_str("</div>");
+
+    // Distances from live price
+    if let Some(l) = live {
+        let d = &l["distances_pct"];
+        if d.is_object() && live_price.is_some() {
+            h.push_str(&format!(
+                "<div class=\"chips\" style=\"margin:0 0 8px\"><span class=\"chip\">{} <b>{}</b></span><span class=\"chip\">To stop <b>{}</b></span><span class=\"chip\">To T1 <b>{}</b></span><span class=\"chip\">To T2 <b>{}</b></span></div>",
+                "Quote time",
+                esc(&quote_time_suffix(quote_time)),
+                esc(&pct(d["move_to_stop_pct"].as_f64().unwrap_or(0.0))),
+                esc(&pct(d["move_to_target_1_pct"].as_f64().unwrap_or(0.0))),
+                esc(&pct(d["move_to_target_2_pct"].as_f64().unwrap_or(0.0)))
+            ));
+        }
+    }
+
+    // Entry rules details
+    h.push_str("<details><summary>Entry rules, confirmation &amp; invalidation</summary><div class=\"dbody\">");
+    h.push_str(&format!("<p><b>Entry:</b> {}</p>", esc(entry_rule)));
+    h.push_str(&format!(
+        "<p><b>Confirmation:</b> {}</p>",
+        esc(confirmation)
+    ));
+    h.push_str(&format!(
+        "<p><b>Skip / invalidation:</b> {}</p>",
+        esc(invalidation)
+    ));
+    h.push_str("</div></details>");
+
+    // Management details
+    h.push_str("<details><summary>Day-by-day management plan (exit within 7 days)</summary><div class=\"dbody\"><ol>");
+    if let Some(mgmt) = play["management"].as_array() {
+        for step in mgmt {
+            h.push_str(&format!(
+                "<li><b>{}</b> — {}</li>",
+                esc(s(step, &["when"])),
+                esc(s(step, &["do"]))
+            ));
+        }
+    }
+    h.push_str("</ol></div></details>");
+
+    // Risk, catalysts, sentiment
+    h.push_str(
+        "<details><summary>Risk notes, catalysts &amp; sentiment</summary><div class=\"dbody\">",
+    );
+    h.push_str(&format!("<p><b>Risk:</b> {}</p>", esc(risk_notes)));
+    let sent = &play["sentiment"];
+    if !s(sent, &["label"]).is_empty() {
+        h.push_str(&format!(
+            "<p><b>StockTwits:</b> {} (score {:+.2}, {} confidence, {} messages)</p>",
+            esc(s(sent, &["label"])),
+            n(sent, &["score"]),
+            esc(s(sent, &["confidence"])),
+            sent["messages_analyzed"].as_u64().unwrap_or(0)
+        ));
+    } else {
+        h.push_str("<p><b>StockTwits:</b> unavailable for this symbol right now.</p>");
+    }
+    let cat = &play["catalysts"];
+    if !s(cat, &["tone_label"]).is_empty() {
+        h.push_str(&format!(
+            "<p><b>Catalyst tone:</b> {} (score {:+.2}) &nbsp; ",
+            esc(s(cat, &["tone_label"])),
+            n(cat, &["tone_score"])
+        ));
+        if let Some(cats) = cat["dominant_catalysts"].as_array() {
+            for c in cats {
+                h.push_str(&format!(
+                    "<span class=\"tag\">{}</span>",
+                    esc(c.as_str().unwrap_or(""))
+                ));
+            }
+        }
+        h.push_str("</p>");
+        if let Some(heads) = cat["headlines"].as_array() {
+            if !heads.is_empty() {
+                h.push_str("<ul>");
+                for head in heads {
+                    let tone = head["tone"].as_i64().unwrap_or(0);
+                    let tone_cls = if tone > 0 {
+                        "pos"
+                    } else if tone < 0 {
+                        "neg"
+                    } else {
+                        ""
+                    };
+                    let tone_txt = if tone > 0 {
+                        "▲ positive"
+                    } else if tone < 0 {
+                        "▼ negative"
+                    } else {
+                        "• neutral"
+                    };
+                    h.push_str(&format!(
+                        "<li><span class=\"tag {}\">{}</span> {} <span style=\"color:var(--muted)\">— {}</span></li>",
+                        tone_cls,
+                        tone_txt,
+                        esc(s(head, &["title"])),
+                        esc(s(head, &["source"]))
+                    ));
+                }
+                h.push_str("</ul>");
+            }
+        }
+    } else {
+        h.push_str("<p><b>Catalysts:</b> headline scan unavailable right now.</p>");
+    }
+    h.push_str("</div></details>");
+
+    // Paper hint
+    h.push_str(&format!(
+        "<div class=\"hint\"><code>{}</code><button class=\"copy\" type=\"button\" onclick=\"copyText(this)\" data-copy=\"{}\">Copy</button></div>",
+        esc(paper_hint),
+        esc(paper_hint)
+    ));
+
+    // Checklist
+    h.push_str("<div class=\"checks\">");
+    h.push_str("<label><input type=\"checkbox\" data-check=\"entered\"> Entered in window</label>");
+    h.push_str("<label><input type=\"checkbox\" data-check=\"trimmed\"> Sold 50% at T1</label>");
+    h.push_str("<label><input type=\"checkbox\" data-check=\"exited\"> Fully exited</label>");
+    h.push_str("</div>");
+    h.push_str("</article>");
+    h
+}
+
+fn quote_time_suffix(q: &str) -> String {
+    if q.is_empty() {
+        "live".into()
+    } else {
+        let t = q.get(11..16).unwrap_or(q);
+        format!("{t} UTC")
+    }
+}
+
+/// Page-level options for rendering a strategy (or the 7 Plays wrapper).
+pub struct PageOptions<'a> {
+    pub dashboard: bool,
+    pub badge: &'a str,
+    pub h1_html: &'a str,
+    pub lede: &'a str,
+    pub nav_active: &'a str,
+    pub links: Option<&'a HashMap<String, String>>,
+    pub performance: Option<&'a Value>,
+}
+
+pub fn dashboard_links() -> HashMap<String, String> {
+    let mut m = HashMap::new();
+    m.insert("seven_plays".into(), "/".into());
+    m.insert("daily_mover".into(), "/daily-mover".into());
+    m.insert("ride_sell".into(), "/ride-sell".into());
+    m.insert("summary".into(), "/summary".into());
+    m.insert("robinhood".into(), "/robinhood".into());
+    m
+}
+
+fn nav_html(active: &str, links: &HashMap<String, String>) -> String {
+    let items = [
+        ("seven_plays", "7 Plays"),
+        ("daily_mover", "Daily Mover"),
+        ("ride_sell", "Ride & Sell"),
+        ("summary", "Strategy Summary"),
+        ("robinhood", "Robinhood"),
+    ];
+    let mut h = String::from("<nav class=\"nav\" aria-label=\"Strategies\">");
+    for (key, label) in items {
+        if let Some(href) = links.get(key) {
+            h.push_str(&format!(
+                "<a href=\"{}\"{}>{}</a>",
+                esc(href),
+                if active == key {
+                    " class=\"active\""
+                } else {
+                    ""
+                },
+                esc(label)
+            ));
+        }
+    }
+    h.push_str("</nav>");
+    h
+}
+
+fn pct_or_dash(v: &Value) -> String {
+    match v.as_f64() {
+        Some(x) => format!("{x:.1}%"),
+        None => "—".into(),
+    }
+}
+
+fn r_or_dash(v: &Value) -> String {
+    match v.as_f64() {
+        Some(x) => format!("{x:+.2}R"),
+        None => "—".into(),
+    }
+}
+
+fn perf_stat(label: &str, value: &str, sub: &str) -> String {
+    format!(
+        "<div class=\"pstat\"><span>{}</span><b>{}</b>{}</div>",
+        esc(label),
+        esc(value),
+        if sub.is_empty() {
+            String::new()
+        } else {
+            format!("<small>{}</small>", esc(sub))
+        }
+    )
+}
+
+fn render_perf_panel(perf: &Value, opts: &PageOptions) -> String {
+    let m = &perf["metrics"];
+    let name = s(perf, &["name"]);
+    let summary_href = opts
+        .links
+        .and_then(|l| l.get("summary"))
+        .cloned()
+        .unwrap_or_else(|| "../summary.html".into());
+    let tracked = m["plays_tracked"].as_i64().unwrap_or(0);
+    let mut h = String::from("<section class=\"perf-panel\">");
+    h.push_str(&format!(
+        "<div class=\"perf-head\"><div><h2>Shadow performance — {}</h2><p>Every generated play is tracked automatically, whether or not you took it — hypothetical simulation at 1% risk per play using daily bars (not your actual fills).</p></div><a class=\"btn-link ghost\" href=\"{}\">Strategy summary →</a></div>",
+        esc(name),
+        esc(&summary_href)
+    ));
+    h.push_str("<div class=\"perf-grid\">");
+    h.push_str(&perf_stat(
+        "Plays tracked",
+        &tracked.to_string(),
+        &format!(
+            "{} pending · {} no entry",
+            m["pending"].as_i64().unwrap_or(0),
+            m["no_entry"].as_i64().unwrap_or(0)
+        ),
+    ));
+    h.push_str(&perf_stat(
+        "Trigger rate",
+        &pct_or_dash(&m["trigger_rate_pct"]),
+        &format!(
+            "{} entered · {} open",
+            m["entered"].as_i64().unwrap_or(0),
+            m["open"].as_i64().unwrap_or(0)
+        ),
+    ));
+    h.push_str(&perf_stat(
+        "Win rate",
+        &pct_or_dash(&m["win_rate_pct"]),
+        &format!("{} closed", m["closed"].as_i64().unwrap_or(0)),
+    ));
+    h.push_str(&perf_stat(
+        "Avg R",
+        &r_or_dash(&m["avg_r"]),
+        &format!(
+            "best {} · worst {}",
+            r_or_dash(&m["best_r"]),
+            r_or_dash(&m["worst_r"])
+        ),
+    ));
+    h.push_str(&perf_stat(
+        "Total R",
+        &r_or_dash(&m["total_r"]),
+        "closed trades",
+    ));
+    h.push_str(&perf_stat(
+        "Hypo P&L · 1% risk",
+        &match m["hypothetical_account_pct_at_1pct_risk"].as_f64() {
+            Some(x) => format!("{x:+.2}%"),
+            None => "—".into(),
+        },
+        &format!(
+            "${} on $10k",
+            match m["hypothetical_usd_on_10k"].as_f64() {
+                Some(x) => format!("{x:+.2}"),
+                None => "—".into(),
+            }
+        ),
+    ));
+    h.push_str("</div></section>");
+    h
+}
+
+/// Render a strategy page (7 Plays, Daily Mover, Ride & Sell).
+pub fn render_strategy_page(
+    playbook: &Value,
+    review: &Value,
+    research: Option<&Value>,
+    opts: &PageOptions,
+) -> String {
+    let dashboard = opts.dashboard;
+    let session_date = s(playbook, &["session_date"]);
+    let weekday = s(playbook, &["session_weekday"]);
+    let regime_label = s(playbook, &["market_regime", "label"]);
+    let regime_low = regime_label.to_lowercase();
+    let spy = &playbook["market_regime"]["spy"];
+    let session_state = s(review, &["session_status"]);
+    let session_label = session_status_label(session_state);
+    let generated_et = s(playbook, &["generated_at_et"]);
+    let live_et = s(review, &["as_of_et"]);
+    let disclaimer = s(playbook, &["disclaimer"]);
+    let title = s(playbook, &["title"]);
+    let plays = playbook["plays"].as_array().cloned().unwrap_or_default();
+    let live_rows: HashMap<String, &Value> = review["plays"]
+        .as_array()
+        .map(|arr| arr.iter().map(|r| (s(r, &["id"]).to_string(), r)).collect())
+        .unwrap_or_default();
+    let mut research_per: HashMap<String, Vec<Value>> = HashMap::new();
+    let mut research_consensus: HashMap<String, Value> = HashMap::new();
+    if let Some(r) = research {
+        if let Some(obj) = r["per_play"].as_object() {
+            for (k, v) in obj {
+                if let Some(arr) = v.as_array() {
+                    research_per.insert(k.clone(), arr.clone());
+                }
+            }
+        }
+        if let Some(obj) = r["consensus"].as_object() {
+            for (k, v) in obj {
+                research_consensus.insert(k.clone(), v.clone());
+            }
+        }
+    }
+
+    let mut html = String::with_capacity(80_000);
+    html.push_str("<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">");
+    html.push_str("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">");
+    html.push_str("<meta name=\"color-scheme\" content=\"dark\">");
+    html.push_str(&format!("<title>{}</title>", esc(title)));
+    html.push_str("<style>");
+    html.push_str(CSS);
+    html.push_str("</style></head><body><div class=\"wrap\">");
+    if let Some(links) = opts.links {
+        html.push_str(&nav_html(opts.nav_active, links));
+    }
+
+    // Hero
+    html.push_str("<header class=\"hero\">");
+    html.push_str(&format!(
+        "<div class=\"topline\"><div class=\"brand\">INVESTOR<span>·</span>MCP<em>{}</em></div><div class=\"hero-actions\">",
+        esc(opts.badge)
+    ));
+    if dashboard {
+        html.push_str(
+            "<button type=\"button\" onclick=\"location.reload()\">↻ Live status</button>",
+        );
+        html.push_str("<button type=\"button\" id=\"robinhood-btn\" onclick=\"openRobinhood()\">🦅 Connect Robinhood</button>");
+        html.push_str("<button type=\"button\" id=\"keys-btn\" onclick=\"openKeys()\">🔑 Models &amp; keys <span id=\"keys-count\"></span></button>");
+        if opts.nav_active == "seven_plays" {
+            html.push_str("<button type=\"button\" class=\"primary\" id=\"ai-btn\" onclick=\"runResearch()\">✦ AI research</button>");
+        }
+        html.push_str("<button type=\"button\" class=\"primary\" id=\"refresh-btn\" onclick=\"refreshPlays()\">✦ Refresh plays</button>");
+    }
+    html.push_str("<button type=\"button\" onclick=\"window.print()\">Print / PDF</button>");
+    html.push_str("</div></div>");
+
+    html.push_str("<div class=\"hero-main\"><div>");
+    html.push_str(&format!(
+        "<p class=\"eyebrow\">{} · {} · US/Eastern timing</p>",
+        esc(weekday),
+        esc(session_date)
+    ));
+    html.push_str(&format!("<h1>{}</h1>", opts.h1_html));
+    html.push_str(&format!("<p class=\"lede\">{}</p>", esc(opts.lede)));
+    html.push_str("</div>");
+
+    // Regime box
+    html.push_str(&format!("<div class=\"regime regime-{rl}\"><span class=\"regime-k\">Market regime</span><b>{rlbl}</b>", rl = esc(&regime_low), rlbl = esc(regime_label)));
+    if spy.is_object() {
+        html.push_str(&format!(
+            "<small>SPY {} · RSI {:.0} · 5d {} · 1mo {}</small></div>",
+            esc(&pprice(n(spy, &["price"]))),
+            n(spy, &["rsi14"]),
+            esc(&pct(n(spy, &["momentum_5d_pct"]))),
+            esc(&pct(n(spy, &["momentum_1mo_pct"])))
+        ));
+    } else {
+        html.push_str("<small>SPY data unavailable; defensive default</small></div>");
+    }
+    html.push_str("</div>");
+
+    // Chips
+    html.push_str("<div class=\"chips\">");
+    html.push_str(&format!(
+        "<span class=\"chip {}\"><b>{}</b></span>",
+        session_pill_class(session_state),
+        esc(session_label)
+    ));
+    html.push_str(&format!(
+        "<span class=\"chip\">Slate for <b>{}</b></span>",
+        esc(session_date)
+    ));
+    html.push_str(&format!(
+        "<span class=\"chip\">Generated <b>{}</b></span>",
+        esc(generated_et)
+    ));
+    html.push_str(&format!(
+        "<span class=\"chip\">Live check <b>{}</b></span>",
+        esc(live_et)
+    ));
+    html.push_str(&format!(
+        "<span class=\"chip\">Summary <b>{}</b></span>",
+        esc(review["summary"].as_str().unwrap_or("—"))
+    ));
+    html.push_str("</div>");
+
+    // Timeline (morning / midday / afternoon) with count of plays
+    html.push_str("<div class=\"timeline\">");
+    for slot in [Slot::Morning, Slot::Midday, Slot::Afternoon] {
+        let count = plays
+            .iter()
+            .filter(|p| s(p, &["slot"]) == slot.key())
+            .count();
+        html.push_str(&format!(
+            "<div class=\"tl\"><div class=\"tl-main\"><b>{} · {}</b><span>{}</span></div><span class=\"tl-count\">{} {}</span></div>",
+            esc(slot.label()),
+            esc(slot.window_et()),
+            esc(slot.desktop_hint()),
+            count,
+            if count == 1 { "play" } else { "plays" }
+        ));
+    }
+    html.push_str("</div>");
+
+    // Session banner
+    let banner = match session_state {
+        "PRE_SESSION" => format!(
+            "Markets are closed right now. This slate is for the next trading session ({}). Review them now; only act inside each play's US/Eastern window on that session, and never chase a missed entry.",
+            esc(session_date)
+        ),
+        "PRE_MARKET" => format!(
+            "It is before the US open. This slate is for today ({}). Wait for each play's window (first: Morning, 09:30–11:00 ET); pre-market prices are not triggers.",
+            esc(session_date)
+        ),
+        "MARKET_OPEN" => format!(
+            "The market is open. Live statuses below were checked at {}. Act only inside the play's window — if the window already closed, skip it and wait for the next slate.",
+            esc(live_et)
+        ),
+        "AFTER_CLOSE" => "Today's entry windows have closed. Run <code>investor-mcp playbook</code> for the next slate. If you hold a position from this plan, follow its stop, targets and hard exit by date.".to_string(),
+        "PAST_SESSION" => "This slate is from a past session. Run <code>investor-mcp playbook</code> for the next seven plays; for existing positions, honor the plan's stop, targets and exit-by date.".to_string(),
+        _ => format!("Live status checked at {}.", esc(live_et)),
+    };
+    html.push_str(&format!(
+        "<div class=\"banner {}\"><b>Session status:</b> {}</div>",
+        if session_state == "MARKET_OPEN" {
+            ""
+        } else {
+            "amber"
+        },
+        banner
+    ));
+    html.push_str("</header>");
+
+    if let Some(perf) = opts.performance {
+        html.push_str(&render_perf_panel(perf, opts));
+    }
+    if plays.is_empty() {
+        html.push_str(&format!(
+            "<div class=\"banner amber\"><b>No qualifying plays for this session:</b> the {} scan did not find setups that met its criteria today. Check the strategy summary for shadow performance and try again next session.</div>",
+            esc(opts.badge)
+        ));
+    }
+
+    // Optional AI research panel
+    if let Some(r) = research {
+        let models = r["models"].as_array().cloned().unwrap_or_default();
+        if !models.is_empty() {
+            html.push_str("<section class=\"ai-panel\">");
+            html.push_str(&format!(
+                "<div class=\"panel-head\"><div><h2>AI research panel</h2><p>Independent model reads on these seven plays and one fresh strategy idea each. Optional research input — models can be wrong, stale or hallucinate; verify every fact and citation. Asked {}</p></div><span class=\"chip pill-blue\">{} model{}</span></div>",
+                esc(s(r, &["generated_at_et"])),
+                models.len(),
+                if models.len() == 1 { "" } else { "s" }
+            ));
+            html.push_str("<div class=\"ai-models\">");
+            for m in &models {
+                let ok = m["ok"].as_bool().unwrap_or(false);
+                html.push_str(&format!(
+                    "<div class=\"ai-model {}\">",
+                    if ok { "ok" } else { "failed" }
+                ));
+                html.push_str(&format!(
+                    "<div class=\"ai-model-head\"><b>{}</b><span class=\"ai-model-id\">{}</span>",
+                    esc(s(m, &["name"])),
+                    esc(s(m, &["model"]))
+                ));
+                if ok {
+                    html.push_str(&format!(
+                        "<span class=\"verdict v-confirm\">OK · {} ms</span>",
+                        m["latency_ms"].as_u64().unwrap_or(0)
+                    ));
+                } else {
+                    html.push_str("<span class=\"verdict v-error\">ERROR</span>");
+                }
+                html.push_str("</div>");
+                if ok {
+                    let overall = s(m, &["overall"]);
+                    if !overall.is_empty() {
+                        html.push_str(&format!("<p><b>Overall:</b> {}</p>", esc(overall)));
+                    }
+                    if let Some(si) = m["strategy_idea"].as_str() {
+                        if !si.is_empty() {
+                            html.push_str(&format!(
+                                "<div class=\"ai-strategy\"><span>New strategy idea</span>{}</div>",
+                                esc(si)
+                            ));
+                        }
+                    }
+                    if !m["parse_ok"].as_bool().unwrap_or(false) && !s(m, &["raw_text"]).is_empty()
+                    {
+                        html.push_str(&format!(
+                            "<p class=\"err\">Could not parse structured verdicts; response excerpt: {}</p>",
+                            esc(&truncate_chars(s(m, &["raw_text"]), 420))
+                        ));
+                    }
+                    let cites = m["citations"].as_array().cloned().unwrap_or_default();
+                    if !cites.is_empty() {
+                        html.push_str("<div class=\"ai-cites\"><span>Sources:</span> ");
+                        for c in cites.iter().take(5) {
+                            if let Some(url) = c.as_str() {
+                                html.push_str(&format!(
+                                    "<a href=\"{}\" target=\"_blank\" rel=\"noopener noreferrer\">{}</a>",
+                                    esc(url),
+                                    esc(&truncate_chars(url, 48))
+                                ));
+                            }
+                        }
+                        html.push_str("</div>");
+                    }
+                } else {
+                    html.push_str(&format!("<p class=\"err\">{}</p>", esc(s(m, &["error"]))));
+                }
+                html.push_str("</div>");
+            }
+            html.push_str("</div></section>");
+        }
+    }
+
+    // Board
+    html.push_str("<main class=\"board\">");
+    for slot in [Slot::Morning, Slot::Midday, Slot::Afternoon] {
+        html.push_str("<section class=\"col\">");
+        html.push_str(&format!(
+            "<div class=\"colhead\"><div><h2>{} <span style=\"color:var(--muted);font-weight:600;font-size:12px\">{}</span></h2><p>{}</p></div>",
+            esc(slot.label()),
+            esc(slot.window_et()),
+            esc(slot.desktop_hint())
+        ));
+        let count = plays
+            .iter()
+            .filter(|p| s(p, &["slot"]) == slot.key())
+            .count();
+        html.push_str(&format!(
+            "<span class=\"colnum\">{} {}</span></div>",
+            count,
+            if count == 1 { "play" } else { "plays" }
+        ));
+        for play in plays.iter().filter(|p| s(p, &["slot"]) == slot.key()) {
+            let pid = s(play, &["id"]);
+            let live = live_rows.get(pid).copied();
+            let rp = research_per.get(pid);
+            let cons = research_consensus.get(pid);
+            html.push_str(&render_card(play, live, rp, cons));
+        }
+        html.push_str("</section>");
+    }
+    html.push_str("</main>");
+
+    // Footer
+    html.push_str("<footer class=\"foot\">");
+    html.push_str(&format!(
+        "<div><b>Not investment advice.</b> {}</div>",
+        esc(disclaimer)
+    ));
+    html.push_str("<div><b>How to refresh:</b> CLI <code>investor-mcp playbook</code> (add <code>--refresh</code> for a fresh slate, <code>--open</code> to open this page) or, for a live local app, run <code>investor-mcp dashboard</code> and open <code>http://127.0.0.1:8787/</code>. MCP tools: <code>daily_playbook</code> and <code>play_review</code>.</div>");
+    html.push_str("<div><b>AI research (optional):</b> add a key once with <code>investor-mcp models set-key perplexity|xai|muse</code> (hidden prompt; or env <code>PERPLEXITY_API_KEY</code> / <code>XAI_API_KEY</code> / <code>MUSE_API_KEY</code>), check with <code>investor-mcp models test</code>, then run <code>investor-mcp research</code> (or <b>✦ AI research</b> in the dashboard) to have models review all 7 plays and suggest a new strategy. Ask questions with <code>investor-mcp ask \"...\"</code>; request a new strategy with <code>investor-mcp strategy \"...\"</code>. MCP tools: <code>research_playbook</code>, <code>ask_models</code>, <code>model_strategy</code>, <code>list_models</code>.</div>");
+    html.push_str(&format!(
+        "<div><b>Files:</b> saved JSON and HTML live in <code>~/.investor-mcp/playbooks/</code> ({}.json · {}.html · latest.html). Timing uses US/Eastern; exchange holidays are not modeled, so if markets are closed simply regenerate on the next trading day.</div>",
+        esc(session_date),
+        esc(session_date)
+    ));
+    html.push_str("</footer></div>");
+    html.push_str("<div class=\"toast\" id=\"toast\">Copied</div>");
+    if dashboard {
+        html.push_str(r#"<div class="modal" id="keys-modal" hidden>
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="keys-title">
+    <div class="modal-head">
+      <div><h2 id="keys-title">AI models &amp; keys</h2>
+      <p class="modal-sub">Paste each provider's key in its own labelled row below. Keys are saved only on this computer in <code>~/.investor-mcp/secrets.json</code> (owner-only 0600), are never shown again, and are sent only to that provider. Leave the field blank to keep an existing key.</p></div>
+      <button type="button" onclick="closeKeys()">✕ Close</button>
+    </div>
+    <div id="keys-rows"><p class="key-hint">Loading model status…</p></div>
+    <div class="modal-actions">
+      <button type="button" id="test-all-btn" onclick="testAllModels()">Test all connections</button>
+      <span class="key-hint" style="margin:0">Each test makes one tiny call with the saved key and reports the reply, model and latency.</span>
+    </div>
+    <div id="keys-msg" class="kmsg" role="status"></div>
+  </div>
+</div>
+<div class="modal" id="robinhood-modal" hidden>
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="rh-title">
+    <div class="modal-head">
+      <div><h2 id="rh-title">Robinhood connection</h2>
+      <p class="modal-sub">Sign in to Robinhood's official Trading MCP <b>right here</b> — no Claude Code or separate MCP client needed. Robinhood's OAuth page handles the login in your browser; this app stores the resulting tokens owner-only on this computer and can run <b>read-only</b> account tools. It never sees your Robinhood password and never places real orders.</p></div>
+      <button type="button" onclick="closeRobinhood()">✕ Close</button>
+    </div>
+    <div id="rh-body"><p class="key-hint">Loading Robinhood connection…</p></div>
+    <div class="modal-actions">
+      <button type="button" id="rh-test-btn" onclick="loadRobinhood()">↻ Refresh status</button>
+      <span class="key-hint" style="margin:0">Refreshing status is read-only. Sign-in happens on Robinhood's own page.</span>
+    </div>
+    <div id="rh-msg" class="kmsg" role="status"></div>
+  </div>
+</div>"#);
+    }
+
+    // Script
+    html.push_str("<script>");
+    html.push_str("window.__DASHBOARD__=");
+    html.push_str(if dashboard { "true" } else { "false" });
+    html.push_str(";\n");
+    html.push_str(r#"
+(function(){
+  var toast=document.getElementById('toast');
+  var timer=null;
+  window.showToast=function(msg){ if(!toast) return; toast.textContent=msg; toast.classList.add('show'); clearTimeout(timer); timer=setTimeout(function(){toast.classList.remove('show');},1400); };
+  window.copyText=function(btn){
+    var text=btn.getAttribute('data-copy')||'';
+    function fallback(){ try{ var ta=document.createElement('textarea'); ta.value=text; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); document.body.removeChild(ta); }catch(e){} window.showToast('Copied paper-trade command'); }
+    if(navigator.clipboard && navigator.clipboard.writeText){ navigator.clipboard.writeText(text).then(function(){window.showToast('Copied paper-trade command');},fallback); } else { fallback(); }
+  };
+  window.refreshPlays=async function(){
+    var b=document.getElementById('refresh-btn');
+    if(b){ b.disabled=true; b.textContent='Refreshing…'; }
+    try{
+      var r=await fetch('/refresh',{method:'POST'});
+      if(!r.ok) throw new Error('HTTP '+r.status);
+      window.showToast('Fresh slate generated — reloading');
+      location.reload();
+    }catch(e){
+      if(b){ b.disabled=false; b.textContent='✦ Refresh plays'; }
+      window.showToast('Refresh failed: '+e.message);
+    }
+  };
+  window.runResearch=async function(){
+    var b=document.getElementById('ai-btn');
+    if(b){ b.disabled=true; b.textContent='Researching… models may take 30–120s'; }
+    try{
+      var r=await fetch('/research',{method:'POST'});
+      var j=await r.json();
+      if(!r.ok||!j.ok) throw new Error(j.error||('HTTP '+r.status));
+      window.showToast('AI research ready — reloading');
+      location.reload();
+    }catch(e){
+      if(b){ b.disabled=false; b.textContent='✦ AI research'; }
+      window.showToast('AI research failed: '+e.message);
+      var em=String(e.message||'').toLowerCase();
+      if(em.indexOf('key')>=0 || em.indexOf('provider')>=0 || em.indexOf('configured')>=0){ try{ openKeys(); }catch(_e){} }
+      alert('AI research failed: '+e.message);
+    }
+  };
+  function esc(v){ return String(v==null?'':v).replace(/[&<>"']/g,function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+  var __models=null;
+  window.openKeys=function(){ var m=document.getElementById('keys-modal'); if(!m) return; m.hidden=false; document.body.style.overflow='hidden'; loadModels(); };
+  window.closeKeys=function(){ var m=document.getElementById('keys-modal'); if(!m) return; m.hidden=true; document.body.style.overflow=''; };
+  window.setKeysMsg=function(msg,ok){ var el=document.getElementById('keys-msg'); if(!el) return; el.textContent=msg||''; el.className='kmsg '+(ok?'ok':(msg?'fail':'')); };
+  window.renderModels=function(d){
+    var rows=document.getElementById('keys-rows'); if(!rows) return;
+    var html='';
+    (d.providers||[]).forEach(function(p){
+      var ok=!!p.key_configured; var src=p.key_source||'';
+      var statusTxt=ok?('Configured · '+(src==='secrets.json'?'saved on this computer':src)):'Needs key';
+      html+='<div class="key-row" data-provider="'+esc(p.id)+'">';
+      html+='<div class="key-row-head"><b>'+esc(p.name)+'</b><span class="badge">provider id: '+esc(p.id)+'</span><span class="kstatus '+(ok?'ok':'need')+'">'+esc(statusTxt)+'</span></div>';
+      html+='<div class="key-hint">'+esc(p.key_hint||'')+' · env fallback: '+(p.key_env_names||[]).map(esc).join(' / ')+' · base: '+esc(p.base_url||'')+'</div>';
+      html+='<div class="key-controls"><label class="srlabel" for="key-'+esc(p.id)+'">'+esc(p.name)+' API key</label><input class="key-input" type="password" id="key-'+esc(p.id)+'" autocomplete="off" spellcheck="false" placeholder="'+esc(ok?'Replace saved key (leave blank to keep)':'Paste '+p.name+' key')+'"><button type="button" class="primary" onclick="saveKey(\''+esc(p.id)+'\')">Save key</button>';
+      if(ok && src==='secrets.json'){ html+='<button type="button" onclick="removeKey(\''+esc(p.id)+'\')">Remove saved</button>'; }
+      html+='<button type="button" onclick="testModel(\''+esc(p.id)+'\')">Test</button></div>';
+      html+='<div class="key-controls" style="margin-top:6px"><label class="srlabel" for="model-'+esc(p.id)+'">Model id for '+esc(p.name)+'</label><span class="key-hint" style="margin:0">Model:</span><input class="model-input" type="text" id="model-'+esc(p.id)+'" value="'+esc(p.model||'')+'" spellcheck="false" autocomplete="off"><button type="button" onclick="saveModel(\''+esc(p.id)+'\')">Save model</button><span class="key-hint" style="margin:0">('+esc(p.model_source||'default')+')</span></div>';
+      if(ok && src && src.indexOf('env:')===0){ html+='<div class="key-hint" style="margin-top:5px">This key currently comes from environment variable <b>'+esc(src.slice(4))+'</b>. A key saved here is stored in secrets.json, but the env variable still takes precedence until you unset it.</div>'; }
+      html+='<div class="ktest" id="ktest-'+esc(p.id)+'"></div>';
+      html+='</div>';
+    });
+    rows.innerHTML=html;
+  };
+  window.loadModels=async function(){
+    try{
+      var r=await fetch('/api/models',{cache:'no-store'}); var d=await r.json(); __models=d;
+      renderModels(d);
+      var c=document.getElementById('keys-count'); if(c){ c.textContent='('+(d.configured||[]).length+'/3 ready)'; }
+      if((d.configured||[]).length===0){
+        var m=document.getElementById('keys-modal');
+        if(m && m.hidden){ m.hidden=false; document.body.style.overflow='hidden'; }
+      }
+    }catch(e){ var rows=document.getElementById('keys-rows'); if(rows){ rows.innerHTML='<p class="key-hint">Could not load model status: '+esc(e.message)+'</p>'; } }
+  };
+  window.saveKey=async function(provider){
+    var inp=document.getElementById('key-'+provider); var key=inp?inp.value.trim():'';
+    if(!key){ window.setKeysMsg('Paste a key for this provider first.',false); if(inp){ inp.focus(); } return; }
+    try{
+      var r=await fetch('/api/keys',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({provider:provider,key:key})});
+      var j=await r.json(); if(!r.ok||!j.ok){ throw new Error(j.error||('HTTP '+r.status)); }
+      if(inp){ inp.value=''; }
+      var t=document.getElementById('ktest-'+provider); if(t){ t.textContent=''; t.className='ktest'; }
+      window.setKeysMsg('Saved key for '+(j.name||provider)+' on this computer. Click Test to verify the connection.',true);
+      await loadModels();
+    }catch(e){ window.setKeysMsg('Could not save key: '+e.message,false); }
+  };
+  window.saveModel=async function(provider){
+    var inp=document.getElementById('model-'+provider); var model=inp?inp.value.trim():'';
+    if(!model){ window.setKeysMsg('Model id must not be empty.',false); return; }
+    try{
+      var r=await fetch('/api/keys',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({provider:provider,model:model})});
+      var j=await r.json(); if(!r.ok||!j.ok){ throw new Error(j.error||('HTTP '+r.status)); }
+      window.setKeysMsg(j.model_saved?('Saved model override for '+(j.name||provider)+'.'):'Model unchanged.',true);
+      await loadModels();
+    }catch(e){ window.setKeysMsg('Could not save model: '+e.message,false); }
+  };
+  window.removeKey=async function(provider){
+    if(!confirm('Remove the saved key for '+provider+' from this computer? (Environment variables are not changed.)')) return;
+    try{
+      var r=await fetch('/api/keys/remove',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({provider:provider})});
+      var j=await r.json(); if(!r.ok||!j.ok){ throw new Error(j.error||('HTTP '+r.status)); }
+      window.setKeysMsg(j.removed_from_secrets_file?('Removed saved key for '+(j.name||provider)+'.'):((j.note)||('No saved key for '+(j.name||provider)+'.')),true);
+      await loadModels();
+    }catch(e){ window.setKeysMsg('Could not remove key: '+e.message,false); }
+  };
+  window.renderTests=function(j){
+    (j.results||[]).forEach(function(t){
+      var el=document.getElementById('ktest-'+t.provider); if(!el) return;
+      if(t.ok){ el.className='ktest ok'; el.textContent='✓ Connected — '+(t.name||t.provider)+' ('+(t.model||'')+') replied '+(JSON.stringify(t.reply||''))+' in '+(t.latency_ms||0)+' ms'; }
+      else { el.className='ktest fail'; el.textContent='✗ '+(t.name||t.provider)+': '+(t.error||'failed'); }
+    });
+  };
+  window.testModel=async function(provider){
+    var el=document.getElementById('ktest-'+provider); if(el){ el.className='ktest'; el.textContent='Testing…'; }
+    try{
+      var r=await fetch('/api/models/test',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({providers:[provider]})});
+      var j=await r.json(); if(!r.ok||!j.ok){ throw new Error(j.error||('HTTP '+r.status)); }
+      window.renderTests(j); await loadModels();
+      var t=(j.results||[])[0]; window.setKeysMsg(t&&t.ok?'Connection OK.':'Connection test failed — see the message under the provider.',!!(t&&t.ok));
+    }catch(e){ if(el){ el.className='ktest fail'; el.textContent='✗ '+e.message; } window.setKeysMsg('Test failed: '+e.message,false); }
+  };
+  window.testAllModels=async function(){
+    var btn=document.getElementById('test-all-btn'); if(btn){ btn.disabled=true; btn.textContent='Testing…'; }
+    ['muse','xai','perplexity'].forEach(function(id){ var el=document.getElementById('ktest-'+id); if(el){ el.className='ktest'; el.textContent='Testing…'; } });
+    try{
+      var r=await fetch('/api/models/test',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+      var j=await r.json(); if(!r.ok||!j.ok){ throw new Error(j.error||('HTTP '+r.status)); }
+      window.renderTests(j);
+      window.setKeysMsg(j.all_configured_ok?'All configured providers connected.':(j.any_configured?'Some tests failed or some providers have no key — see each row.':'No keys configured yet.'),!!j.all_configured_ok);
+    }catch(e){ window.setKeysMsg('Test failed: '+e.message,false); }
+    finally{ if(btn){ btn.disabled=false; btn.textContent='Test all connections'; } }
+  };
+  var rhTimer=null;
+  window.openRobinhood=function(){ var m=document.getElementById('robinhood-modal'); if(!m) return; m.hidden=false; document.body.style.overflow='hidden'; loadRobinhood(); };
+  window.closeRobinhood=function(){ var m=document.getElementById('robinhood-modal'); if(!m) return; m.hidden=true; document.body.style.overflow=''; if(rhTimer){ clearInterval(rhTimer); rhTimer=null; } };
+  window.copyRh=function(btn){
+    var text=btn.getAttribute('data-copy')||'';
+    function ok(){ window.showToast('Copied'); }
+    function fallback(){ try{ var ta=document.createElement('textarea'); ta.value=text; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); document.body.removeChild(ta); }catch(e){} ok(); }
+    if(navigator.clipboard && navigator.clipboard.writeText){ navigator.clipboard.writeText(text).then(ok,fallback); } else { fallback(); }
+  };
+  function rhSetMsg(txt,ok){ var el=document.getElementById('rh-msg'); if(!el) return; el.textContent=txt||''; el.className='kmsg '+(ok?'ok':(txt?'fail':'')); }
+  window.rhPoll=function(site){
+    if(rhTimer){ clearInterval(rhTimer); rhTimer=null; }
+    var login=site&&site.login;
+    if(login && login.status==='waiting' && !site.signed_in){
+      rhTimer=setInterval(function(){ loadRobinhood(true); }, 2000);
+    }
+  };
+  window.loadRobinhood=async function(quiet){
+    var body=document.getElementById('rh-body'); if(!body) return;
+    var btn=document.getElementById('rh-test-btn'); if(btn){ btn.disabled=!quiet; if(!quiet) btn.textContent='Checking…'; }
+    if(!quiet) body.innerHTML='<p class="key-hint">Checking Robinhood connection…</p>';
+    try{
+      var r=await fetch('/api/robinhood',{cache:'no-store'}); var d=await r.json();
+      window.__rh=d; window.renderRobinhood(d); window.rhPoll(d.app_connection||{});
+    }catch(e){
+      if(!quiet){ body.innerHTML='<div class="rh-card"><h3>Could not load Robinhood status</h3><p>'+esc(e.message)+'</p></div>'; }
+    }finally{ if(btn){ btn.disabled=false; btn.textContent='↻ Refresh status'; } }
+  };
+  window.rhPost=async function(path,payload){
+    var r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload||{})});
+    var j=null; try{ j=await r.json(); }catch(_e){}
+    if(!r.ok || !j || j.ok===false) throw new Error((j&&j.error)||('HTTP '+r.status));
+    return j;
+  };
+  window.rhConnect=async function(){
+    var btn=document.getElementById('rh-signin-btn'); if(btn){ btn.disabled=true; btn.textContent='Starting sign-in…'; }
+    try{
+      var j=await window.rhPost('/api/robinhood/connect',{});
+      rhSetMsg('Browser opened for Robinhood sign-in. Approve access there; this panel updates automatically. If no tab opened, click the link in the card.',true);
+      if(!j.browser_opened && j.auth_url){ try{ window.open(j.auth_url,'_blank','noopener'); }catch(_e){} }
+      await loadRobinhood(true);
+    }catch(e){ rhSetMsg('Could not start Robinhood sign-in: '+e.message,false); if(btn){ btn.disabled=false; btn.textContent='Sign in with Robinhood'; } }
+  };
+  window.rhLogout=async function(){
+    if(!confirm('Sign out of Robinhood in investor-mcp? This removes the stored OAuth tokens from this computer.')) return;
+    try{ await window.rhPost('/api/robinhood/logout',{}); rhSetMsg('Signed out; stored Robinhood tokens removed from this computer.',true); await loadRobinhood(true); }
+    catch(e){ rhSetMsg('Sign out failed: '+e.message,false); }
+  };
+  window.rhRefreshTools=async function(){
+    try{ var j=await window.rhPost('/api/robinhood/refresh-tools',{}); rhSetMsg('Refreshed '+(j.tools_count||0)+' Robinhood tool(s).',true); await loadRobinhood(true); }
+    catch(e){ rhSetMsg('Could not refresh tools: '+e.message,false); }
+  };
+  window.callRhTool=async function(idx){
+    var d=window.__rh||{}; var site=d.app_connection||{}; var tools=site.tools||[]; var t=tools[idx]; if(!t) return;
+    var out=document.getElementById('rh-out-'+idx); var inp=document.getElementById('rh-args-'+idx); var raw=inp?inp.value.trim():''; var args={};
+    if(raw){ try{ args=JSON.parse(raw); }catch(e){ if(out){ out.className='ktest fail'; out.textContent='Arguments must be valid JSON: '+e.message; } return; } }
+    if(!args || typeof args!=='object' || Array.isArray(args)){ if(out){ out.className='ktest fail'; out.textContent='Arguments must be a JSON object like {"account_number":"…"}'; } return; }
+    if(out){ out.className='ktest'; out.textContent='Running '+t.name+'…'; }
+    try{
+      var j=await window.rhPost('/api/robinhood/call',{tool:t.name,arguments:args});
+      if(out){ out.className='ktest ok'; out.innerHTML=''; var pre=document.createElement('pre'); pre.className='rh-result'; pre.textContent=j.text||''; out.appendChild(pre); }
+    }catch(e){ if(out){ out.className='ktest fail'; out.textContent='✗ '+e.message; } }
+  };
+  window.renderRobinhood=function(d){
+    var body=document.getElementById('rh-body'); if(!body) return;
+    var site=d.app_connection||{}; var o=d.official_trading_mcp||{}; var pub=d.public_market_data||{}; var cc=d.client_config||{}; var cl=cc.claude_code||{};
+    var probeOk=!!o.probe_ok && !!o.reachable;
+    var login=site.login||null;
+    var waiting=!!(login && login.status==='waiting' && !site.signed_in);
+    var html='';
+    html+='<div class="rh-grid">';
+    html+='<div class="rh-card"><h3>📊 Public market data <span class="rh-status ok">Active — no login</span></h3><p>'+esc(pub.what||'')+'</p></div>';
+    var pcls=probeOk?'ok':'warn';
+    var ptxt=probeOk?('Endpoint reachable'+(o.http_status?(' · HTTP '+o.http_status):'')):'Endpoint unreachable';
+    html+='<div class="rh-card"><h3>🦅 Official Trading MCP <span class="rh-status '+pcls+'">'+esc(ptxt)+'</span></h3><p><code>'+esc(o.endpoint||'')+'</code></p><p style="margin-top:4px">'+esc(o.probe_note||'')+'</p></div>';
+    html+='</div>';
+    html+='<div class="rh-card" style="margin-top:10px"><h3>Your Robinhood connection <span class="rh-status '+(site.signed_in?'ok':'warn')+'">'+esc(site.signed_in?'Signed in':'Not signed in')+'</span></h3>';
+    if(!site.signed_in){
+      html+='<p>'+esc(site.auth_status||'Not signed in')+'. Click below to open Robinhood\'s official OAuth page in your browser. You sign in on Robinhood\'s site — investor-mcp never sees your password — and this page updates as soon as approval comes back.</p>';
+      if(waiting){
+        html+='<p style="margin-top:8px"><b>'+esc(login.message||'Waiting for browser approval…')+'</b></p>';
+        if(login.auth_url){
+          html+='<div class="code"><button type="button" onclick="copyRh(this)" data-copy="'+esc(login.auth_url)+'">Copy</button><a href="'+esc(login.auth_url)+'" target="_blank" rel="noopener" style="color:#7dd3fc">Open Robinhood sign-in page ↗</a></div>';
+        }
+        html+='<div class="key-controls" style="margin-top:8px"><button type="button" disabled>Waiting for approval in your browser…</button><span class="key-hint" style="margin:0">This panel checks every 2 seconds. You can close the modal and come back.</span></div>';
+      } else {
+        html+='<div class="key-controls" style="margin-top:8px"><button type="button" class="primary" id="rh-signin-btn" onclick="rhConnect()">Sign in with Robinhood</button><span class="key-hint" style="margin:0">Uses OAuth 2.1 + PKCE with a local callback on 127.0.0.1. Tokens are stored owner-only (0600) in <code>site_tokens.json</code> on this computer.</span></div>';
+        if(login && login.status==='error'){ html+='<p class="kmsg fail" style="margin-top:6px">Last sign-in failed: '+esc(login.message||'')+'</p>'; }
+      }
+    } else {
+      html+='<p>'+esc(site.auth_status||'Signed in')+'. OAuth tokens are stored owner-only on this computer and refresh automatically; they are never shown or sent anywhere except Robinhood.</p>';
+      html+='<div class="key-controls" style="margin-top:8px"><button type="button" onclick="rhRefreshTools()">↻ Refresh tools</button><button type="button" onclick="rhLogout()">Sign out</button>';
+      if(site.tools_fetched_at){ html+='<span class="key-hint" style="margin:0">Tools listed '+esc(site.tools_fetched_at)+'</span>'; }
+      html+='</div>';
+      var tools=site.tools||[];
+      if(!tools.length){
+        html+='<p class="key-hint" style="margin-top:8px">Signed in, but no tools are cached yet. Click <b>Refresh tools</b> to list what this Robinhood MCP exposes.</p>';
+      } else {
+        var roCount=tools.filter(function(t){return t.read_only;}).length;
+        html+='<div class="rh-section"><h3>Read-only tools ('+roCount+') — run them right here</h3>';
+        if(!roCount){ html+='<p class="key-hint">None of the listed tools advertise read-only access, so nothing is runnable from this app.</p>'; }
+        tools.forEach(function(t,idx){
+          if(!t.read_only) return;
+          html+='<details class="rh-tool"><summary><b>'+esc(t.name)+'</b> <span class="rh-status ok">read-only</span> <span class="key-hint" style="margin:0">'+esc((t.description||'').slice(0,120))+'</span></summary>';
+          html+='<p class="key-hint">'+esc(t.description||'No description supplied.')+'</p>';
+          html+='<div class="key-controls"><label class="srlabel" for="rh-args-'+idx+'">Arguments JSON for '+esc(t.name)+'</label><input class="key-input" style="flex:1;min-width:170px" type="text" id="rh-args-'+idx+'" placeholder=\'Arguments JSON — leave blank for {}\' spellcheck="false" autocomplete="off"><button type="button" onclick="callRhTool('+idx+')">Run</button></div>';
+          html+='<div class="ktest" id="rh-out-'+idx+'"></div></details>';
+        });
+        html+='</div>';
+        var writes=tools.filter(function(t){return !t.read_only;});
+        if(writes.length){
+          html+='<div class="rh-section"><h3>Trading / account-changing tools ('+writes.length+') — never run by investor-mcp</h3><p class="key-hint">These tools can change your account or place orders. This app refuses to call them: real orders go only through Robinhood\'s official MCP in your own MCP client with explicit approval in the Robinhood flow.</p><div class="rh-tool-list">';
+          writes.forEach(function(t){ html+='<span class="chip" title="'+esc(t.description||'')+'">'+esc(t.name)+'</span>'; });
+          html+='</div></div>';
+        }
+      }
+    }
+    html+='</div>';
+    html+='<div class="rh-section"><details><summary><b>Optional: use the same Robinhood MCP in Claude Code / Claude Desktop / other AI clients</b></summary>';
+    html+='<p class="key-hint" style="margin-top:6px">Not needed for the in-app connection above. If you also want an AI agent to call Robinhood with your approval, add both servers in that client and finish OAuth there (that client holds its own tokens).</p>';
+    html+='<ol class="rh-list">';
+    (d.steps||[]).forEach(function(st){ html+='<li>'+esc(st)+'</li>'; });
+    html+='</ol>';
+    [{label:'Add investor-mcp (local stdio)',code:cl.add_investor},{label:'Add Robinhood official Trading MCP (HTTP + OAuth)',code:cl.add_robinhood}].forEach(function(item){
+      if(!item.code) return;
+      html+='<div class="key-hint" style="margin:5px 0 2px">'+esc(item.label)+'</div>';
+      html+='<div class="code"><button type="button" onclick="copyRh(this)" data-copy="'+esc(item.code)+'">Copy</button>'+esc(item.code)+'</div>';
+    });
+    if(cc.mcp_json_example){
+      var jsonTxt=JSON.stringify(cc.mcp_json_example,null,2);
+      html+='<div class="key-hint" style="margin:6px 0 2px">Generic MCP client config (JSON)</div>';
+      html+='<div class="code"><button type="button" onclick="copyRh(this)" data-copy="'+esc(jsonTxt)+'">Copy</button>'+esc(jsonTxt)+'</div>';
+    }
+    html+='</details></div>';
+    html+='<div class="rh-section"><h3>Safety</h3><ul class="rh-list">';
+    (d.safety||[]).forEach(function(st){ html+='<li>'+esc(st)+'</li>'; });
+    html+='</ul></div>';
+    if(o.official_docs && o.official_docs.length){
+      html+='<p class="key-hint" style="margin-top:8px">Official Robinhood docs: '+o.official_docs.map(function(u){return '<code>'+esc(u)+'</code>';}).join(' · ')+'</p>';
+    }
+    if(d.learn_more){ html+='<p class="key-hint">'+esc(d.learn_more)+'</p>'; }
+    body.innerHTML=html;
+    if(site.signed_in){ rhSetMsg('Signed in to Robinhood'+(site.tools_count?(' · '+site.tools_count+' tool(s) available'):'')+'.',true); }
+    else if(waiting){ rhSetMsg(login.message||'Waiting for approval in your browser…',true); }
+    else if(login && login.status==='error'){ rhSetMsg('Sign-in failed: '+(login.message||''),false); }
+    else { rhSetMsg(probeOk?'Robinhood Trading MCP endpoint responds. Click Sign in with Robinhood to connect your account.':'Could not reach the Robinhood Trading MCP endpoint — check your internet connection.',probeOk); }
+  };
+  document.addEventListener('keydown',function(ev){ if(ev.key==='Escape'){ try{ closeKeys(); }catch(e){} try{ closeRobinhood(); }catch(e){} } });
+  if(window.__DASHBOARD__){ try{ loadModels(); }catch(e){} }
+  document.querySelectorAll('input[data-check]').forEach(function(cb){
+    var card=cb.closest('[data-play]'); if(!card) return;
+    var key='investor-mcp:'+card.getAttribute('data-play')+':'+cb.getAttribute('data-check');
+    try{ cb.checked=localStorage.getItem(key)==='1'; }catch(e){}
+    cb.addEventListener('change',function(){ try{ localStorage.setItem(key, cb.checked?'1':'0'); }catch(e){} });
+  });
+})();
+"#);
+    html.push_str("</script></body></html>\n");
+    html
+}
+
+/// Backwards-compatible 7 Plays page wrapper.
+pub fn render_html(
+    playbook: &Value,
+    review: &Value,
+    research: Option<&Value>,
+    dashboard: bool,
+) -> String {
+    let weekday = s(playbook, &["session_weekday"]);
+    let h1_html = format!("Your <span>7 plays</span> for {}", esc(weekday));
+    let links = dashboard_links();
+    let opts = PageOptions {
+        dashboard,
+        badge: "7 PLAYS",
+        h1_html: &h1_html,
+        lede: "3 morning, 2 midday and 2 afternoon windows — a fresh slate every trading day. Each play has a conditional entry, a defined stop, two profit targets, an example 1%-risk size and a hard exit within 7 days. Act only inside each play's window.",
+        nav_active: "seven_plays",
+        links: if dashboard { Some(&links) } else { None },
+        performance: None,
+    };
+    render_strategy_page(playbook, review, research, &opts)
+}
+
+fn status_cell_class(status: &str, r: Option<f64>) -> &'static str {
+    match (status, r) {
+        (s, Some(x)) if s.starts_with("CLOSED_") => {
+            if x > 0.0 {
+                "st-win"
+            } else {
+                "st-loss"
+            }
+        }
+        ("OPEN", _) => "st-open",
+        ("PENDING", _) => "st-pending",
+        ("NO_ENTRY", _) => "st-muted",
+        _ => "st-muted",
+    }
+}
+
+fn pretty_status(status: &str) -> String {
+    status
+        .strip_prefix("CLOSED_")
+        .unwrap_or(status)
+        .replace('_', " ")
+        .to_ascii_lowercase()
+}
+
+/// Render the strategy summary page (performance for every strategy, even if
+/// the play was never taken). `links` maps strategy ids + "summary" to URLs.
+pub fn render_summary_page(
+    summary: &Value,
+    dashboard: bool,
+    links: &HashMap<String, String>,
+) -> String {
+    let as_of = s(summary, &["as_of_date"]);
+    let gen_et = s(summary, &["generated_at_et"]);
+    let overall = &summary["overall"];
+    let risk_pct = n(&summary["risk_model"], &["risk_per_play_pct"]);
+    let mut html = String::with_capacity(70_000);
+    html.push_str("<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">");
+    html.push_str("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">");
+    html.push_str("<meta name=\"color-scheme\" content=\"dark\">");
+    html.push_str("<title>Strategy Summary — investor-mcp</title><style>");
+    html.push_str(CSS);
+    html.push_str("</style></head><body><div class=\"wrap\">");
+    html.push_str(&nav_html("summary", links));
+
+    // Hero
+    html.push_str("<header class=\"hero\">");
+    html.push_str("<div class=\"topline\"><div class=\"brand\">INVESTOR<span>·</span>MCP<em>STRATEGY SUMMARY</em></div><div class=\"hero-actions\">");
+    if dashboard {
+        html.push_str(
+            "<button type=\"button\" onclick=\"location.reload()\">↻ Live status</button>",
+        );
+    }
+    html.push_str(
+        "<button type=\"button\" onclick=\"window.print()\">Print / PDF</button></div></div>",
+    );
+    html.push_str("<div class=\"hero-main\"><div>");
+    html.push_str(&format!(
+        "<p class=\"eyebrow\">As of {} · US/Eastern · generated {}</p>",
+        esc(as_of),
+        esc(gen_et)
+    ));
+    html.push_str("<h1>Strategy <span>performance</span> &amp; slates</h1>");
+    html.push_str("<p class=\"lede\">Shadow-tracked results for every generated play across all strategies — even if you never took the trade. Each play is simulated from the plan rules on daily bars at 1% risk per play. Not your actual fills and not investment advice.</p>");
+    html.push_str("</div>");
+    html.push_str(&format!(
+        "<div class=\"regime\"><span class=\"regime-k\">Overall shadow book</span><b>{}</b><small>{} closed · win rate {} · total {}</small></div>",
+        r_or_dash(&overall["total_r"]),
+        overall["closed"].as_i64().unwrap_or(0),
+        pct_or_dash(&overall["win_rate_pct"]),
+        r_or_dash(&overall["total_r"])
+    ));
+    html.push_str("</div>");
+    html.push_str("<div class=\"chips\">");
+    html.push_str(&format!(
+        "<span class=\"chip\">Plays tracked <b>{}</b></span>",
+        overall["plays_tracked"].as_i64().unwrap_or(0)
+    ));
+    html.push_str(&format!(
+        "<span class=\"chip\">Entered <b>{}</b> · trigger rate <b>{}</b></span>",
+        overall["entered"].as_i64().unwrap_or(0),
+        esc(&pct_or_dash(&overall["trigger_rate_pct"]))
+    ));
+    html.push_str(&format!(
+        "<span class=\"chip\">Win rate <b>{}</b> · avg R <b>{}</b></span>",
+        esc(&pct_or_dash(&overall["win_rate_pct"])),
+        esc(&r_or_dash(&overall["avg_r"]))
+    ));
+    html.push_str(&format!(
+        "<span class=\"chip\">Hypothetical @ {:.0}% risk/play <b>{}</b> (${} on $10k)</span>",
+        risk_pct,
+        match overall["hypothetical_account_pct_at_1pct_risk"].as_f64() {
+            Some(x) => format!("{x:+.2}%"),
+            None => "—".into(),
+        },
+        match overall["hypothetical_usd_on_10k"].as_f64() {
+            Some(x) => format!("{x:+.2}"),
+            None => "—".into(),
+        }
+    ));
+    html.push_str("</div></header>");
+
+    // Overall perf grid
+    html.push_str("<section class=\"perf-panel\" style=\"margin-top:14px\"><div class=\"perf-head\"><div><h2>All strategies combined</h2><p>Pending plays (future sessions) and no-entry plays are counted separately and excluded from win-rate/R statistics.</p></div></div><div class=\"perf-grid\">");
+    html.push_str(&perf_stat(
+        "Plays tracked",
+        &overall["plays_tracked"].as_i64().unwrap_or(0).to_string(),
+        &format!(
+            "{} pending · {} no entry · {} no data",
+            overall["pending"].as_i64().unwrap_or(0),
+            overall["no_entry"].as_i64().unwrap_or(0),
+            overall["no_data"].as_i64().unwrap_or(0)
+        ),
+    ));
+    html.push_str(&perf_stat(
+        "Entered / closed",
+        &format!(
+            "{} / {}",
+            overall["entered"].as_i64().unwrap_or(0),
+            overall["closed"].as_i64().unwrap_or(0)
+        ),
+        &format!("{} open", overall["open"].as_i64().unwrap_or(0)),
+    ));
+    html.push_str(&perf_stat(
+        "Trigger rate",
+        &pct_or_dash(&overall["trigger_rate_pct"]),
+        "entered / settled entries",
+    ));
+    html.push_str(&perf_stat(
+        "Win rate",
+        &pct_or_dash(&overall["win_rate_pct"]),
+        &format!(
+            "{} W · {} L",
+            overall["wins"].as_i64().unwrap_or(0),
+            overall["losses"].as_i64().unwrap_or(0)
+        ),
+    ));
+    html.push_str(&perf_stat(
+        "Avg R",
+        &r_or_dash(&overall["avg_r"]),
+        &format!(
+            "avg win {} · avg loss {}",
+            r_or_dash(&overall["avg_win_r"]),
+            r_or_dash(&overall["avg_loss_r"])
+        ),
+    ));
+    html.push_str(&perf_stat(
+        "Total R",
+        &r_or_dash(&overall["total_r"]),
+        &format!(
+            "profit factor {}",
+            overall["profit_factor"]
+                .as_f64()
+                .map(|x| format!("{x:.2}"))
+                .unwrap_or_else(|| "—".into())
+        ),
+    ));
+    html.push_str("</div></section>");
+
+    // Per-strategy cards
+    html.push_str("<main class=\"strategy-grid\">");
+    for st in summary["strategies"].as_array().into_iter().flatten() {
+        let id = s(st, &["id"]);
+        let name = s(st, &["name"]);
+        let link = links.get(id).cloned().unwrap_or_else(|| "#".into());
+        let m = &st["metrics"];
+        html.push_str("<section class=\"strategy-card\">");
+        html.push_str(&format!(
+            "<div><h2>{}</h2><p class=\"desc\">{}</p></div>",
+            esc(name),
+            esc(s(st, &["description"]))
+        ));
+        let cs = &st["current_slate"];
+        if cs["exists"].as_bool().unwrap_or(false) {
+            html.push_str(&format!(
+                "<div class=\"slate-line\">Current slate: <b>{} plays</b> for {} · generated {}</div>",
+                cs["plays"].as_i64().unwrap_or(0),
+                esc(s(cs, &["session_date"])),
+                esc(s(cs, &["generated_at_et"]))
+            ));
+        } else {
+            html.push_str(
+                "<div class=\"slate-line\">No slate generated yet for the current session.</div>",
+            );
+        }
+        html.push_str(&format!(
+            "<a class=\"btn-link\" href=\"{}\">Open {} →</a>",
+            esc(&link),
+            esc(name)
+        ));
+        html.push_str("<div class=\"perf-grid\">");
+        html.push_str(&perf_stat(
+            "Plays tracked",
+            &m["plays_tracked"].as_i64().unwrap_or(0).to_string(),
+            &format!(
+                "{} pending · {} no entry",
+                m["pending"].as_i64().unwrap_or(0),
+                m["no_entry"].as_i64().unwrap_or(0)
+            ),
+        ));
+        html.push_str(&perf_stat(
+            "Trigger rate",
+            &pct_or_dash(&m["trigger_rate_pct"]),
+            &format!("{} entered", m["entered"].as_i64().unwrap_or(0)),
+        ));
+        html.push_str(&perf_stat(
+            "Win rate",
+            &pct_or_dash(&m["win_rate_pct"]),
+            &format!("{} closed", m["closed"].as_i64().unwrap_or(0)),
+        ));
+        html.push_str(&perf_stat(
+            "Avg R",
+            &r_or_dash(&m["avg_r"]),
+            &format!("avg win {}", r_or_dash(&m["avg_win_r"])),
+        ));
+        html.push_str(&perf_stat(
+            "Total R",
+            &r_or_dash(&m["total_r"]),
+            &format!("worst {}", r_or_dash(&m["worst_r"])),
+        ));
+        html.push_str(&perf_stat(
+            "Hypo P&L",
+            &match m["hypothetical_account_pct_at_1pct_risk"].as_f64() {
+                Some(x) => format!("{x:+.2}%"),
+                None => "—".into(),
+            },
+            &format!(
+                "${} @ 1% risk",
+                match m["hypothetical_usd_on_10k"].as_f64() {
+                    Some(x) => format!("{x:+.2}"),
+                    None => "—".into(),
+                }
+            ),
+        ));
+        html.push_str("</div>");
+        let recent = st["recent_plays"].as_array().cloned().unwrap_or_default();
+        if recent.is_empty() {
+            html.push_str("<p class=\"summary-note\">No shadow-tracked plays yet. Open the strategy page (or run its CLI command) to generate the first slate; every play is recorded automatically whether or not you take it.</p>");
+        } else {
+            html.push_str("<table class=\"ptable\"><thead><tr><th>Date</th><th>Sym</th><th>Status</th><th>R</th></tr></thead><tbody>");
+            for row in recent.iter().take(8) {
+                let status = s(row, &["status"]);
+                let r = row["r_multiple"].as_f64();
+                let cls = status_cell_class(status, r);
+                html.push_str(&format!(
+                    "<tr><td>{}</td><td><b>{}</b></td><td class=\"{}\">{}</td><td class=\"{}\">{}</td></tr>",
+                    esc(s(row, &["session_date"]).get(5..).unwrap_or(s(row, &["session_date"]))),
+                    esc(s(row, &["symbol"])),
+                    cls,
+                    esc(&pretty_status(status)),
+                    cls,
+                    r.map(|x| format!("{x:+.2}R")).unwrap_or_else(|| "—".into())
+                ));
+            }
+            html.push_str("</tbody></table>");
+        }
+        html.push_str("</section>");
+    }
+    html.push_str("</main>");
+
+    html.push_str(&format!(
+        "<div class=\"summary-note\"><b>Methodology:</b> {}</div>",
+        esc(s(summary, &["methodology"]))
+    ));
+    html.push_str(&format!(
+        "<div class=\"summary-note\"><b>Not investment advice.</b> {}</div>",
+        esc(s(summary, &["disclaimer"]))
+    ));
+    html.push_str("<div class=\"summary-note\"><b>How to use:</b> each strategy has its own page in the dashboard (links above) and its own CLI command: <code>investor-mcp playbook</code> (7 Plays), <code>investor-mcp daily-mover</code>, <code>investor-mcp ride-sell</code>, plus <code>investor-mcp summary</code> for this page. MCP tools: <code>daily_playbook</code>, <code>daily_mover_playbook</code>, <code>ride_sell_playbook</code>, <code>strategy_summary</code>.</div>");
+    html.push_str("</div></body></html>\n");
+    let _ = dashboard;
+    html
+}
+
+const RH_PAGE_CSS: &str = r#"
+.rh-account-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(310px,1fr));gap:14px;margin-top:14px}
+.rh-acct{border:1px solid var(--line);border-radius:16px;background:linear-gradient(180deg,rgba(18,30,52,.8),rgba(9,14,26,.62));padding:14px 15px;min-width:0}
+.rh-acct h3{margin:0 0 2px;font-size:17px;display:flex;gap:7px;align-items:center;flex-wrap:wrap}
+.rh-mask{font-size:11px;color:var(--muted);font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.rh-badge{font-size:9px;font-weight:850;text-transform:uppercase;letter-spacing:.07em;border-radius:999px;padding:2px 7px;border:1px solid var(--line);color:#cbd7ec;background:rgba(148,163,184,.1);white-space:nowrap}
+.rh-badge.ok{color:var(--green);border-color:rgba(52,211,153,.4)}
+.rh-badge.warn{color:var(--amber);border-color:rgba(251,191,36,.42)}
+.rh-badge.blue{color:#7dd3fc;border-color:rgba(96,165,250,.45)}
+.rh-big{font-size:30px;font-weight:850;letter-spacing:-.02em;font-variant-numeric:tabular-nums;margin:9px 0 1px}
+.rh-kv{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:10px}
+.rh-kv>div{border:1px solid var(--line);border-radius:9px;padding:6px 8px;background:rgba(7,11,20,.35);min-width:0}
+.rh-kv span{display:block;font-size:8.5px;text-transform:uppercase;letter-spacing:.07em;color:var(--muted);font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rh-kv b{display:block;font-size:13px;font-variant-numeric:tabular-nums;margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rh-approval{margin-top:10px;padding-top:9px;border-top:1px dashed rgba(148,163,184,.22);font-size:11px;color:#cbd7ec;display:flex;gap:6px;flex-wrap:wrap;align-items:center;line-height:1.5}
+.rh-sec-title{font-size:19px;margin:26px 0 3px;letter-spacing:-.01em}
+.rh-sec-sub{font-size:11.5px;color:var(--muted);margin:0 0 8px;max-width:920px;line-height:1.5}
+.rh-cov-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:10px}
+.rh-cov-card{border:1px solid var(--line);border-radius:16px;background:linear-gradient(180deg,rgba(18,30,52,.78),rgba(9,14,26,.6));padding:14px 15px;min-width:0}
+.rh-cov-card h3{margin:0 0 2px;font-size:16px}
+.rh-cov-list{list-style:none;margin:9px 0 0;padding:0}
+.rh-cov-list li{padding:8px 0;border-top:1px dashed rgba(148,163,184,.16);font-size:11.5px;line-height:1.5}
+.rh-cov-list li:first-child{border-top:0;padding-top:0}
+.rh-cov-list b{font-size:12.5px;color:#e6eefc}
+.rh-cov-meta{color:var(--muted);font-size:10.5px;margin-top:2px}
+.rh-cov-tools{margin-top:4px;display:flex;flex-wrap:wrap;gap:4px}
+.rh-cov-tools code{font-size:9.5px;border:1px solid var(--line);border-radius:5px;padding:1px 5px;background:rgba(7,11,20,.5);color:#bfd2ef;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.rh-toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0 10px}
+.rh-toolbar input[type=search],.rh-toolbar select{background:#070d18;border:1px solid var(--line);color:var(--text);border-radius:9px;padding:7px 9px;font-size:12px}
+.rh-toolbar input[type=search]{flex:1;min-width:210px}
+.rh-catalog{display:flex;flex-direction:column;gap:5px}
+.rh-tool-title{display:flex;gap:7px;align-items:center;flex-wrap:wrap;font-size:12px}
+.rh-tool-code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;color:#dbe7f8}
+.rh-overview-table{width:100%;border-collapse:collapse;font-size:12px;margin-top:8px}
+.rh-overview-table th{text-align:left;font-size:9px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);padding:6px 7px;border-bottom:1px solid var(--line);font-weight:800}
+.rh-overview-table td{padding:7px;border-bottom:1px dashed rgba(148,163,184,.14);font-variant-numeric:tabular-nums}
+.rh-pos{color:var(--green);font-weight:800}
+.rh-neg{color:var(--red);font-weight:800}
+.rh-empty{border:1px dashed var(--line);border-radius:12px;padding:12px;color:var(--muted);font-size:12px;background:rgba(7,11,20,.35);margin-top:8px;line-height:1.5}
+.rh-cta{display:inline-flex;align-items:center;gap:6px;background:linear-gradient(135deg,#34d399,#22d3ee);color:#04221a;font-weight:850;font-size:12.5px;border:0;border-radius:999px;padding:10px 16px;cursor:pointer}
+.rh-cta:disabled{opacity:.55;cursor:wait}
+.rh-signin-card{border:1px solid rgba(52,211,153,.35);border-radius:18px;background:linear-gradient(180deg,rgba(16,34,44,.8),rgba(9,14,26,.6));padding:18px 18px 16px;margin-top:14px}
+.rh-signin-card h2{margin:0 0 4px;font-size:20px}
+.rh-signin-card p{margin:0 0 10px;font-size:12.5px;color:#c7d5ea;line-height:1.55;max-width:820px}
+@media(max-width:860px){.rh-cov-grid{grid-template-columns:1fr}.rh-kv{grid-template-columns:1fr 1fr}}
+@media print{.rh-toolbar,.rh-cta,.hero-actions{display:none}details{display:block}}
+"#;
+
+/// The `/robinhood` investing screen: connected accounts/positions and a clear
+/// map of what the official Robinhood MCP manages vs what stays local.
+pub fn render_robinhood_page(dashboard: bool) -> String {
+    let links = dashboard_links();
+    let mut html = String::with_capacity(70_000);
+    html.push_str("<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">");
+    html.push_str("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">");
+    html.push_str("<meta name=\"color-scheme\" content=\"dark\">");
+    html.push_str("<title>Robinhood investing — investor-mcp</title><style>");
+    html.push_str(CSS);
+    html.push_str(RH_PAGE_CSS);
+    html.push_str("</style></head><body><div class=\"wrap\">");
+    html.push_str(&nav_html("robinhood", &links));
+
+    html.push_str("<header class=\"hero\">");
+    html.push_str("<div class=\"topline\"><div class=\"brand\">INVESTOR<span>·</span>MCP<em>ROBINHOOD</em></div><div class=\"hero-actions\">");
+    if dashboard {
+        html.push_str("<button type=\"button\" id=\"rh-refresh-btn\" onclick=\"rhPageReload()\">↻ Refresh</button>");
+    }
+    html.push_str(
+        "<button type=\"button\" onclick=\"window.print()\">Print / PDF</button></div></div>",
+    );
+    html.push_str("<div class=\"hero-main\"><div>");
+    html.push_str(
+        "<p class=\"eyebrow\">Official Robinhood Trading MCP · OAuth 2.1 + PKCE · US brokerage</p>",
+    );
+    html.push_str("<h1>Robinhood <span>investing</span> &amp; MCP control room</h1>");
+    html.push_str("<p class=\"lede\">Your connected accounts, portfolios and positions next to a clear map of what the Robinhood MCP manages, what investor-mcp runs locally, and what this app will never do (place real orders).</p>");
+    html.push_str("</div>");
+    html.push_str("<div class=\"regime\" id=\"rh-hero-box\"><span class=\"regime-k\">MCP connection</span><b id=\"rh-hero-status\">Loading…</b><small id=\"rh-hero-sub\">Checking connection…</small></div>");
+    html.push_str("</div>");
+    html.push_str("<div class=\"chips\">");
+    html.push_str("<span class=\"chip\" id=\"rh-chip-tools\">Tools —</span>");
+    html.push_str("<span class=\"chip\" id=\"rh-chip-ro\">Read-only —</span>");
+    html.push_str("<span class=\"chip\" id=\"rh-chip-wr\">Trading / write —</span>");
+    html.push_str("<span class=\"chip\" id=\"rh-chip-expiry\">Token —</span>");
+    html.push_str("</div></header>");
+    html.push_str("<div id=\"rh-page-root\"><div class=\"rh-empty\">Loading Robinhood connection and accounts…</div></div>");
+    html.push_str("<footer><div><b>Read-only snapshot.</b> Account and position data comes from the read-only tools of Robinhood's official Trading MCP. investor-mcp never runs trading/write tools and never places orders. Not investment advice.</div><div style=\"margin-top:6px\"><b>What stays local:</b> 7 Plays, Daily Mover and Ride &amp; Sell strategies, shadow performance, paper book and AI research are computed locally — the Robinhood MCP does not manage them.</div></footer>");
+    html.push_str("</div>");
+
+    html.push_str(r#"<script>
+(function(){
+  var __data=null, __overview=null, __timer=null;
+  function esc(v){ return String(v==null?'':v).replace(/[&<>"']/g,function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+  function fmtUsd(x,cur){ if(x==null||isNaN(x)) return '—'; try{ return new Intl.NumberFormat('en-US',{style:'currency',currency:cur||'USD',maximumFractionDigits:2,minimumFractionDigits:2}).format(x); }catch(e){ return '$'+Number(x).toFixed(2); } }
+  function fmtNum(x,d){ if(x==null||isNaN(x)) return '—'; return Number(x).toLocaleString('en-US',{maximumFractionDigits:(d==null?2:d)}); }
+  function fmtPct(x){ if(x==null||isNaN(x)) return '—'; return (x>=0?'+':'')+Number(x).toFixed(2)+'%'; }
+  function setChip(id,text){ var el=document.getElementById(id); if(el) el.innerHTML=text; }
+  function setBox(cls,status,sub){ var b=document.getElementById('rh-hero-box'); if(!b) return; b.className='regime '+cls; var s=document.getElementById('rh-hero-status'); if(s) s.textContent=status; var x=document.getElementById('rh-hero-sub'); if(x) x.textContent=sub; }
+  async function getJson(path){ var r=await fetch(path,{cache:'no-store'}); var j=null; try{ j=await r.json(); }catch(e){} if(!r.ok||!j) throw new Error((j&&j.error)||('HTTP '+r.status)); return j; }
+  async function postJson(path,payload){ var r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload||{})}); var j=null; try{ j=await r.json(); }catch(e){} if(!r.ok||!j||j.ok===false) throw new Error((j&&j.error)||('HTTP '+r.status)); return j; }
+  window.rhPageReload=function(){ loadAll(false); };
+  window.rhConnect=async function(){
+    var b=document.getElementById('rh-connect-btn'); if(b){ b.disabled=true; b.textContent='Opening Robinhood sign-in…'; }
+    try{
+      var j=await postJson('/api/robinhood/connect',{});
+      if(!j.browser_opened && j.auth_url){ try{ window.open(j.auth_url,'_blank','noopener'); }catch(e){} }
+      await loadAll(true);
+    }catch(e){ alert('Could not start Robinhood sign-in: '+e.message); if(b){ b.disabled=false; b.textContent='Sign in with Robinhood'; } }
+  };
+  window.rhLogout=async function(){
+    if(!confirm('Sign out of Robinhood and remove the stored OAuth tokens from this computer?')) return;
+    try{ await postJson('/api/robinhood/logout',{}); await loadAll(true); }catch(e){ alert('Sign out failed: '+e.message); }
+  };
+  window.rhRefreshTools=async function(){
+    try{ await postJson('/api/robinhood/refresh-tools',{}); await loadAll(true); }catch(e){ alert('Could not refresh tools: '+e.message); }
+  };
+  window.rhCallTool=async function(idx){
+    var tools=((__data||{}).app_connection||{}).tools||[]; var t=tools[idx]; if(!t) return;
+    var out=document.getElementById('rh-tout-'+idx); var inp=document.getElementById('rh-targs-'+idx); var raw=inp?inp.value.trim():''; var args={};
+    if(raw){ try{ args=JSON.parse(raw); }catch(e){ if(out){ out.className='ktest fail'; out.textContent='Arguments must be valid JSON: '+e.message; } return; } }
+    if(!args||typeof args!=='object'||Array.isArray(args)){ if(out){ out.className='ktest fail'; out.textContent='Arguments must be a JSON object like {"account_number":"…"}'; } return; }
+    if(out){ out.className='ktest'; out.textContent='Running '+t.name+'…'; }
+    try{
+      var j=await postJson('/api/robinhood/call',{tool:t.name,arguments:args});
+      if(out){ out.className='ktest ok'; out.innerHTML=''; var pre=document.createElement('pre'); pre.className='rh-result'; pre.textContent=j.text||''; out.appendChild(pre); }
+    }catch(e){ if(out){ out.className='ktest fail'; out.textContent='✗ '+e.message; } }
+  };
+  window.rhFilterCatalog=function(){ renderCatalog(); };
+  function renderCatalog(){
+    var box=document.getElementById('rh-tool-catalog'); if(!box) return;
+    var tools=((__data||{}).app_connection||{}).tools||[];
+    var q=((document.getElementById('rh-tool-search')||{}).value||'').trim().toLowerCase();
+    var f=((document.getElementById('rh-tool-filter')||{}).value||'all');
+    var shown=0; var html='';
+    tools.forEach(function(t,idx){
+      if(f==='read' && !t.read_only) return;
+      if(f==='write' && t.read_only) return;
+      if(q && (t.name+' '+(t.description||'')).toLowerCase().indexOf(q)<0) return;
+      shown++;
+      var desc=esc(t.description||'No description supplied.');
+      var short=esc((t.description||'').slice(0,130));
+      if(t.read_only){
+        var req=((t.input_schema||{}).required||[]);
+        var reqTxt=req.length?('<p class="key-hint" style="margin:4px 0 0">Required: '+req.map(function(r){return '<code>'+esc(r)+'</code>';}).join(' ')+'</p>'):'';
+        html+='<details class="rh-tool"><summary class="rh-tool-title"><span class="rh-tool-code">'+esc(t.name)+'</span><span class="rh-status ok">read-only</span><span class="key-hint" style="margin:0">'+short+'</span></summary>';
+        html+='<p class="key-hint">'+desc+'</p>'+reqTxt;
+        html+='<div class="key-controls" style="margin-top:6px"><label class="srlabel" for="rh-targs-'+idx+'">Arguments JSON for '+esc(t.name)+'</label><input class="key-input" style="flex:1;min-width:200px" type="text" id="rh-targs-'+idx+'" placeholder=\'Arguments JSON — leave blank for {}\' spellcheck="false" autocomplete="off"><button type="button" onclick="rhCallTool('+idx+')">Run</button></div>';
+        html+='<div class="ktest" id="rh-tout-'+idx+'"></div></details>';
+      } else {
+        html+='<details class="rh-tool"><summary class="rh-tool-title"><span class="rh-tool-code">'+esc(t.name)+'</span><span class="rh-status warn">trading / write — never called here</span><span class="key-hint" style="margin:0">'+short+'</span></summary>';
+        html+='<p class="key-hint">'+desc+'</p><p class="key-hint">investor-mcp refuses to call this tool. Any real order or account change must go through Robinhood\'s official MCP with explicit approval in Robinhood.</p></details>';
+      }
+    });
+    var c=document.getElementById('rh-tool-count'); if(c) c.textContent=shown+' of '+tools.length+' tools shown';
+    box.innerHTML=html||'<div class="rh-empty">No tools match that search.</div>';
+  }
+  function renderAccounts(o){
+    var accounts=o.accounts||[];
+    if(o.accounts_error){ return '<div class="banner red"><b>Could not read your Robinhood accounts:</b> '+esc(o.accounts_error)+'</div>'; }
+    if(!accounts.length){ return '<div class="rh-empty">Signed in, but no accounts were returned by the Robinhood MCP.</div>'; }
+    var html='<div class="rh-account-grid">';
+    accounts.forEach(function(a){
+      var p=a.portfolio||{}; var cur=p.currency||'USD';
+      html+='<div class="rh-acct"><h3>'+esc(a.nickname||a.brokerage_account_type||'Robinhood account');
+      if(a.is_default) html+=' <span class="rh-badge blue">Default</span>';
+      if(a.agentic_allowed) html+=' <span class="rh-badge ok">Agentic / MCP</span>';
+      html+=' <span class="rh-badge">'+esc(a.type||'brokerage')+'</span></h3>';
+      html+='<div class="rh-mask">Account '+esc(a.account_mask||'••••')+' · '+esc(a.state||'')+'</div>';
+      html+='<div class="rh-big">'+esc(fmtUsd(p.total_value,cur))+'</div><div class="rh-mask">Portfolio value</div>';
+      html+='<div class="rh-kv">';
+      html+='<div><span>Cash</span><b>'+esc(fmtUsd(p.cash,cur))+'</b></div>';
+      html+='<div><span>Buying power</span><b>'+esc(fmtUsd(p.buying_power,cur))+'</b></div>';
+      html+='<div><span>Equity value</span><b>'+esc(fmtUsd(p.equity_value,cur))+'</b></div>';
+      if(p.options_value>0) html+='<div><span>Options</span><b>'+esc(fmtUsd(p.options_value,cur))+'</b></div>';
+      if(p.crypto_value>0) html+='<div><span>Crypto</span><b>'+esc(fmtUsd(p.crypto_value,cur))+'</b></div>';
+      html+='<div><span>Equity positions</span><b>'+esc((a.positions||[]).length)+'</b></div>';
+      html+='</div>';
+      html+='<div class="rh-approval">';
+      if(a.human_must_approve_trades===true) html+='<span class="rh-status ok">Human approval required: ON</span>';
+      else if(a.human_must_approve_trades===false) html+='<span class="rh-status warn">Human approval required: OFF — change in the Robinhood app</span>';
+      else if(a.agentic_allowed) html+='<span class="rh-status warn">Approval setting unavailable</span>';
+      else html+='<span class="rh-status">Approval setting: n/a (not an agentic account)</span>';
+      if(a.pending_approvals_count!=null) html+='<span>Pending approvals: <b>'+esc(a.pending_approvals_count)+'</b></span>';
+      html+='<span class="rh-mask">Read-only via Robinhood MCP</span></div>';
+      if(a.pending_approval_titles && a.pending_approval_titles.length){ html+='<div class="rh-cov-meta" style="margin-top:5px">Pending: '+a.pending_approval_titles.map(esc).join(' · ')+'</div>'; }
+      if(a.warnings && a.warnings.length){ html+='<div class="rh-cov-meta" style="margin-top:5px;color:var(--amber)">'+a.warnings.map(esc).join(' · ')+'</div>'; }
+      html+='</div>';
+    });
+    html+='</div>';
+    return html;
+  }
+  function renderPositions(o){
+    var pos=o.positions||[];
+    if(!pos.length) return '<div class="rh-empty">No open equity positions across your connected accounts. (Options, crypto and tax-lot details are available through the read-only MCP tools below.)</div>';
+    var h='<table class="rh-overview-table"><thead><tr><th>Account</th><th>Symbol</th><th>Qty</th><th>Avg cost</th><th>Last</th><th>Market value</th><th>Unrealized P&amp;L</th></tr></thead><tbody>';
+    pos.forEach(function(p){
+      var cls=(p.unrealized_pnl!=null && p.unrealized_pnl<0)?'rh-neg':'rh-pos';
+      h+='<tr><td>'+esc(p.account_label||p.account_mask||'')+'</td><td><b>'+esc(p.symbol)+'</b></td><td>'+esc(fmtNum(p.quantity,4))+'</td><td>'+esc(fmtUsd(p.average_buy_price))+'</td><td>'+esc(fmtUsd(p.last_price))+'</td><td>'+esc(fmtUsd(p.market_value))+'</td><td class="'+cls+'">'+(p.unrealized_pnl==null?'—':esc(fmtUsd(p.unrealized_pnl))+' ('+esc(fmtPct(p.unrealized_pnl_pct))+')')+'</td></tr>';
+    });
+    return h+'</tbody></table>';
+  }
+  function renderCoverage(o){
+    var cov=o.coverage||{}; var cats=cov.categories||[]; var nm=o.not_managed||[];
+    var html='<div class="rh-cov-grid">';
+    html+='<div class="rh-cov-card"><h3>✅ What the Robinhood MCP manages</h3><p class="rh-sec-sub" style="margin-bottom:0">Official Trading MCP tool surface: <b>'+(cov.total_tools||0)+'</b> tools = <b>'+(cov.read_only_tools||0)+'</b> read-only (runnable in this app) + <b>'+(cov.write_tools||0)+'</b> trading/write (listed only — refused here).</p>';
+    if(!cats.length){ html+='<div class="rh-empty">Sign in and refresh tools to list the Robinhood MCP tool catalog.</div>'; }
+    else{
+      html+='<ul class="rh-cov-list">';
+      cats.forEach(function(c){
+        var names=(c.tools||[]).map(function(t){return t.name;});
+        var shown=names.slice(0,8); var more=names.length-shown.length;
+        html+='<li><b>'+esc(c.name)+'</b> <span class="rh-badge '+(c.runnable_in_app?'ok':'warn')+'">'+(c.runnable_in_app?esc(c.count)+' read-only · runnable here':esc(c.count)+' write · listed only')+'</span>';
+        html+='<div class="rh-cov-tools">'+shown.map(function(n){return '<code>'+esc(n)+'</code>';}).join('')+(more>0?'<code>+' + more + ' more</code>':'')+'</div></li>';
+      });
+      html+='</ul>';
+    }
+    html+='</div>';
+    html+='<div class="rh-cov-card"><h3>🧩 NOT managed by the Robinhood MCP</h3><p class="rh-sec-sub" style="margin-bottom:0">These are local to investor-mcp, handled by Robinhood directly, or deliberately never done by this app.</p><ul class="rh-cov-list">';
+    nm.forEach(function(x){
+      html+='<li><b>'+esc(x.area)+'</b><div class="rh-cov-meta">→ '+esc(x.by)+'</div><div style="margin-top:2px">'+esc(x.detail)+'</div>';
+      if(x.route) html+='<div style="margin-top:3px"><a href="'+esc(x.route)+'" style="color:#7dd3fc;font-size:11px">Open '+esc(x.route)+' →</a></div>';
+      html+='</li>';
+    });
+    html+='</ul></div></div>';
+    return html;
+  }
+  function renderPage(){
+    var d=__data||{}, o=__overview||{}; var site=d.app_connection||{}; var probe=d.official_trading_mcp||{}; var probeOk=!!(probe.probe_ok&&probe.reachable);
+    var root=document.getElementById('rh-page-root'); if(!root) return;
+    if(site.signed_in){ setBox('regime-risk_on','Connected to Robinhood', site.auth_status||'Signed in'); }
+    else if(probeOk){ setBox('regime-cautious','Not signed in', 'Endpoint reachable · sign in to view accounts'); }
+    else { setBox('regime-risk_off','Not signed in', 'Endpoint unreachable'); }
+    var cov=o.coverage||{}; var tools=site.tools||[];
+    setChip('rh-chip-tools','<b>'+(cov.total_tools||tools.length)+'</b> MCP tools');
+    setChip('rh-chip-ro','<b>'+(cov.read_only_tools||0)+'</b> read-only');
+    setChip('rh-chip-wr','<b>'+(cov.write_tools||0)+'</b> trading / write');
+    setChip('rh-chip-expiry', site.signed_in?'Token: <b>auto-refresh on</b>':'Token: <b>none</b>');
+    var html='';
+    if(!site.signed_in){
+      var login=site.login||null; var waiting=!!(login && login.status==='waiting');
+      html+='<div class="rh-signin-card"><h2>Connect Robinhood in this app</h2>';
+      html+='<p>Public market data already powers every strategy without a login. To see your accounts and positions here — and to let investor-mcp read your Robinhood MCP tools — sign in with Robinhood\'s official OAuth page. Your password stays on Robinhood\'s site; tokens are stored owner-only on this computer.</p>';
+      if(waiting){
+        html+='<p><b>'+esc(login.message||'Waiting for approval in your browser…')+'</b></p>';
+        if(login.auth_url) html+='<div class="code"><a href="'+esc(login.auth_url)+'" target="_blank" rel="noopener" style="color:#7dd3fc">Open Robinhood sign-in page ↗</a><button type="button" onclick="navigator.clipboard&&navigator.clipboard.writeText(this.getAttribute(\'data-copy\'))" data-copy="'+esc(login.auth_url)+'">Copy</button></div>';
+        html+='<div class="key-controls" style="margin-top:8px"><button type="button" disabled>Waiting for approval in your browser…</button><span class="key-hint" style="margin:0">This page checks every 2 seconds and will load your accounts automatically.</span></div>';
+      } else {
+        html+='<div class="key-controls" style="margin-top:8px"><button type="button" class="rh-cta" id="rh-connect-btn" onclick="rhConnect()">Sign in with Robinhood</button><span class="key-hint" style="margin:0">OAuth 2.1 + PKCE · loopback callback on 127.0.0.1 · tokens stored 0600 locally.</span></div>';
+        if(login && login.status==='error') html+='<p class="kmsg fail" style="margin-top:6px">Last sign-in failed: '+esc(login.message||'')+'</p>';
+      }
+      html+='</div>';
+      html+='<h2 class="rh-sec-title">What the Robinhood MCP manages — and what it does not</h2><p class="rh-sec-sub">Even before signing in, here is the coverage map. Sign in above to list the live tool catalog and read your accounts.</p>';
+      html+=renderCoverage(o);
+      root.innerHTML=html; return;
+    }
+    // Signed in view.
+    html+='<div class="key-controls" style="margin-top:4px"><button type="button" onclick="rhRefreshTools()">↻ Refresh tools</button><button type="button" onclick="rhLogout()">Sign out</button><span class="key-hint" style="margin:0">Connected via Robinhood Trading MCP · snapshot '+esc(o.generated_at_et||'')+(site.tools_fetched_at?(' · tools listed '+esc(site.tools_fetched_at)):'')+'</span></div>';
+    if(o.warnings && o.warnings.length){ html+='<div class="banner amber" style="margin-top:10px"><b>Partial data:</b> '+o.warnings.map(esc).join(' · ')+'</div>'; }
+    html+='<h2 class="rh-sec-title">Accounts &amp; balances</h2><p class="rh-sec-sub">Read-only snapshot from the Robinhood MCP (`get_accounts`, `get_portfolio`, `get_equity_positions`, approval tools). Nothing here can move money or place trades. Account numbers are masked.</p>';
+    html+=renderAccounts(o);
+    html+='<h2 class="rh-sec-title">Open equity positions</h2><p class="rh-sec-sub">Shares held in your connected accounts, marked with real-time Robinhood MCP quotes when available.</p>';
+    html+=renderPositions(o);
+    html+='<h2 class="rh-sec-title">What the Robinhood MCP manages — and what it does not</h2><p class="rh-sec-sub">Official Robinhood Trading MCP surface vs everything investor-mcp keeps local. Read-only tools below can be run right in this app; trading/write tools are never called here.</p>';
+    html+=renderCoverage(o);
+    html+='<h2 class="rh-sec-title">Robinhood MCP tool catalog</h2><p class="rh-sec-sub">All '+tools.length+' tools returned by `tools/list`. Read-only tools have a JSON arguments box and Run button; trading/write tools are listed for transparency and refused by investor-mcp.</p>';
+    html+='<div class="rh-toolbar"><input type="search" id="rh-tool-search" placeholder="Search tools (e.g. positions, quotes, order, watchlist)…" oninput="rhFilterCatalog()" autocomplete="off"><select id="rh-tool-filter" onchange="rhFilterCatalog()"><option value="all">All tools</option><option value="read">Read-only (runnable here)</option><option value="write">Trading / write (refused here)</option></select><span class="key-hint" id="rh-tool-count" style="margin:0"></span></div>';
+    html+='<div class="rh-catalog" id="rh-tool-catalog"></div>';
+    root.innerHTML=html;
+    renderCatalog();
+  }
+  async function loadAll(quiet){
+    var root=document.getElementById('rh-page-root');
+    if(!quiet && root) root.innerHTML='<div class="rh-empty">Loading your Robinhood connection and accounts…</div>';
+    var btn=document.getElementById('rh-refresh-btn'); if(btn && !quiet){ btn.disabled=true; }
+    try{
+      var res=await Promise.all([getJson('/api/robinhood'), getJson('/api/robinhood/overview')]);
+      __data=res[0]; __overview=res[1];
+      renderPage(); managePoll();
+    }catch(e){
+      if(root) root.innerHTML='<div class="banner red"><b>Could not load the Robinhood screen:</b> '+esc(e.message)+'</div>';
+    }finally{ if(btn) btn.disabled=false; }
+  }
+  function managePoll(){
+    if(__timer){ clearInterval(__timer); __timer=null; }
+    var site=(__data||{}).app_connection||{}; var login=site.login;
+    if(login && login.status==='waiting' && !site.signed_in){ __timer=setInterval(function(){ loadAll(true); },2000); }
+  }
+  loadAll(false);
+})();
+</script></body></html>
+"#);
+    html
+}

@@ -1,0 +1,30 @@
+[package]
+name = "investor-mcp"
+version = "0.7.0"
+edition = "2021"
+rust-version = "1.80"
+description = "Local-first Rust MCP server for market research, prediction-market edge scanning, backtesting, risk analysis, and paper trading"
+license = "MIT"
+readme = "README.md"
+
+[lib]
+name = "investor_mcp"
+path = "src/lib.rs"
+
+[[bin]]
+name = "investor-mcp"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "2.12", default-features = false, features = ["tls"] }
+sha2 = "0.10"
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

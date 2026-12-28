@@ -1,0 +1,17 @@
+/target
+.DS_Store
+*.tmp
+*.swp
+*.log
+.env
+.env.*
+# local state / credentials (never commit these)
+.investor-mcp/
+secrets.json
+site_tokens.json
+sites.json
+models.json
+paper.json
+playbooks/
+research/
+strategies/
