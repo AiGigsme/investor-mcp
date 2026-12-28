@@ -472,6 +472,24 @@ fn api_rh_call(cfg: &Config, http: &HttpClient, body: &str) -> (u16, serde_json:
     }
 }
 
+/// Run one MCP tool for the page, so the app and MCP clients share one path.
+fn api_tool(
+    ctx: &crate::tools::Ctx,
+    tool: &str,
+    body: &str,
+) -> (u16, &'static str, serde_json::Value) {
+    let args = if body.trim().is_empty() {
+        Ok(json!({}))
+    } else {
+        serde_json::from_str::<serde_json::Value>(body)
+            .map_err(|_| "request body must be JSON".to_string())
+    };
+    match args.and_then(|a| ctx.call(tool, &a)) {
+        Ok(v) => (200, "OK", v),
+        Err(e) => (400, "Bad Request", json!({"ok": false, "error": e})),
+    }
+}
+
 /// Serve the local dashboard until the process is killed (Ctrl-C).
 pub fn serve_dashboard(
     cfg: &Config,
@@ -491,8 +509,9 @@ pub fn serve_dashboard(
         .map_err(|e| format!("could not read listener address: {e}"))?
         .port();
     let url = format!("http://127.0.0.1:{actual_port}/");
-    println!("7 Plays dashboard: {url}");
-    println!("  Local only (127.0.0.1) · Ctrl-C to stop");
+    // One write: a launcher that stops reading after the URL must not kill the
+    // server with a broken pipe on a second line.
+    println!("7 Plays dashboard: {url}\n  Local only (127.0.0.1) · Ctrl-C to stop");
     if refresh {
         let now = now_unix();
         for id in [
@@ -521,6 +540,7 @@ pub fn serve_dashboard(
         let _ = std::io::stdout().flush();
     }
 
+    let ctx = crate::tools::Ctx::new(cfg.clone());
     for incoming in listener.incoming() {
         let Ok(mut stream) = incoming else {
             continue;
@@ -577,6 +597,22 @@ pub fn serve_dashboard(
                             ),
                         ),
                     }
+                }
+                ("GET", "/intelligence") => {
+                    let html = crate::intelligence_html::render(&crate::knowledge::load(cfg), true);
+                    respond(&mut stream, 200, "OK", "text/html; charset=utf-8", &html)
+                }
+                ("GET", "/api/knowledge") => {
+                    let (status, reason, v) = api_tool(&ctx, "trading_knowledge", "");
+                    respond(&mut stream, status, reason, "application/json", &v.to_string())
+                }
+                ("POST", "/api/trade-check") => {
+                    let (status, reason, v) = api_tool(&ctx, "trade_check", &body);
+                    respond(&mut stream, status, reason, "application/json", &v.to_string())
+                }
+                ("POST", "/api/trade-ideas") => {
+                    let (status, reason, v) = api_tool(&ctx, "trade_ideas", &body);
+                    respond(&mut stream, status, reason, "application/json", &v.to_string())
                 }
                 ("GET", "/robinhood") => {
                     let html = crate::playbook_html::render_robinhood_page(true);

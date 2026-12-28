@@ -181,6 +181,23 @@ fn daily_mover_cli_slate_schema_saved_files_and_ledger() {
     let latest = Path::new(html_path).with_file_name("latest.html");
     assert!(latest.exists());
 
+    // Trade Intelligence is wired in: every play carries its verdict and
+    // the account/volume fit even when the account is the $10k default.
+    let sl = &v["slate"];
+    assert_eq!(sl["mind"]["enabled"], true);
+    assert_eq!(sl["universe"]["account"]["size"], 10_000.0);
+    assert_eq!(sl["universe"]["account"]["source"], "default_example_10000");
+    for p in plays {
+        assert_eq!(p["mind"]["source"], "Trade Intelligence");
+        let mv = p["mind"]["verdict"].as_str().unwrap();
+        assert!(mv == "GO" || mv == "ADJUST", "{mv}");
+        assert_eq!(p["account_fit"]["account_size"], 10_000.0);
+        assert_eq!(p["sizing_example"]["account_size"], 10_000.0);
+        assert!(p["account_fit"]["volume_note"]
+            .as_str()
+            .unwrap()
+            .contains("100 shares"));
+    }
     let ledger = Path::new(json_path).with_file_name("ledger.jsonl");
     let text = std::fs::read_to_string(&ledger).expect("ledger exists");
     let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
@@ -313,6 +330,16 @@ fn ride_sell_cli_slate_schema_exit_rule_and_ledger() {
         assert!(s(p, "paper_hint").contains("ride-sell"));
     }
 
+    // Trade Intelligence is wired in here too.
+    let sl = &v["slate"];
+    assert_eq!(sl["mind"]["enabled"], true);
+    for p in plays {
+        assert_eq!(p["mind"]["source"], "Trade Intelligence");
+        let mv = p["mind"]["verdict"].as_str().unwrap();
+        assert!(mv == "GO" || mv == "ADJUST", "{mv}");
+        assert_eq!(p["account_fit"]["account_size"], 10_000.0);
+        assert_eq!(p["sizing_example"]["account_size"], 10_000.0);
+    }
     let json_path = s(&v["paths"], "json");
     let html_path = s(&v["paths"], "html");
     assert!(Path::new(json_path).exists());
@@ -472,11 +499,16 @@ fn summary_tracks_every_play_shadow_even_if_not_taken_and_dedupes() {
     let sum = run_json(&["summary", "--json"], &env, None);
     assert_eq!(sum["as_of_date"].as_str().unwrap().len(), 10);
     let strategies = sum["strategies"].as_array().unwrap();
-    assert_eq!(strategies.len(), 3);
+    assert_eq!(strategies.len(), 4);
     let ids: Vec<&str> = strategies.iter().map(|x| s(x, "id")).collect();
-    assert_eq!(ids, vec!["seven_plays", "daily_mover", "ride_sell"]);
+    assert_eq!(
+        ids,
+        vec!["seven_plays", "daily_mover", "ride_sell", "orchestrator"]
+    );
     for st in strategies {
-        assert!(st["metrics"]["plays_tracked"].as_i64().unwrap() >= 1);
+        // Trade Intelligence only records ideas the user asks for.
+        let at_least = i64::from(s(st, "id") != "orchestrator");
+        assert!(st["metrics"]["plays_tracked"].as_i64().unwrap() >= at_least);
         assert!(st["current_slate"].is_object());
         assert!(!s(st, "description").is_empty());
     }
@@ -602,7 +634,7 @@ fn mcp_strategy_tools_generate_and_summarize() {
     ] {
         assert!(names.contains(&n), "missing MCP tool {n}");
     }
-    assert_eq!(names.len(), 32);
+    assert_eq!(names.len(), 35);
 
     let dm = &by_id[&3]["result"]["structuredContent"];
     assert_eq!(by_id[&3]["result"]["isError"], false);
@@ -628,7 +660,7 @@ fn mcp_strategy_tools_generate_and_summarize() {
 
     let sum = &by_id[&6]["result"]["structuredContent"];
     assert_eq!(by_id[&6]["result"]["isError"], false);
-    assert_eq!(sum["strategies"].as_array().unwrap().len(), 3);
+    assert_eq!(sum["strategies"].as_array().unwrap().len(), 4);
     assert!(sum["overall"]["plays_tracked"].as_i64().unwrap() >= 2);
     assert!(sum["summary_html"]
         .as_str()
@@ -733,7 +765,7 @@ fn dashboard_strategy_pages_nav_and_apis() {
     let (status, _, body) = http_req(&addr, "GET", "/api/summary");
     assert_eq!(status, 200);
     let v: Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(v["strategies"].as_array().unwrap().len(), 3);
+    assert_eq!(v["strategies"].as_array().unwrap().len(), 4);
     assert!(v["overall"]["plays_tracked"].as_i64().unwrap() >= 2);
 
     // POST /refresh regenerates all three strategies.

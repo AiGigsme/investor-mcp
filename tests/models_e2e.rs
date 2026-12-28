@@ -26,7 +26,7 @@ fn chat_calls(fake: &FakeServer) -> usize {
         .lock()
         .unwrap()
         .iter()
-        .filter(|r| r.contains("/chat/completions"))
+        .filter(|r| r.contains("/chat/completions") || r.contains("/v1/agent"))
         .count()
 }
 
@@ -77,7 +77,7 @@ fn models_key_management_status_and_no_secret_leaks() {
     assert_eq!(by["muse"]["base_url"], "https://api.meta.ai/v1");
     assert_eq!(by["xai"]["model"], "grok-4.20-0309-reasoning");
     assert_eq!(by["xai"]["base_url"], "https://api.x.ai/v1");
-    assert_eq!(by["perplexity"]["model"], "sonar-pro");
+    assert_eq!(by["perplexity"]["model"], "fast");
     assert_eq!(by["perplexity"]["base_url"], "https://api.perplexity.ai");
     for p in providers {
         assert_eq!(p["key_configured"], false);
@@ -185,7 +185,7 @@ fn models_key_management_status_and_no_secret_leaks() {
     assert!(out.contains("AI research models (optional)"));
     assert!(out.contains("Muse 1.1 (Meta)"));
     assert!(out.contains("xAI (Grok)"));
-    assert!(out.contains("Perplexity (Sonar)"));
+    assert!(out.contains("Perplexity"));
     assert!(out.contains("model grok-unit-test (models.json)"));
     secrets_absent(&out);
     secrets_absent(&err);
@@ -238,7 +238,7 @@ fn models_test_research_caching_files_and_html_panel() {
     assert_eq!(results.len(), 3);
     assert_eq!(results[0]["provider"], "xai");
     assert_eq!(results[0]["model"], "grok-4.20-0309-reasoning");
-    assert_eq!(results[1]["name"], "Perplexity (Sonar)");
+    assert_eq!(results[1]["name"], "Perplexity");
     assert_eq!(results[2]["name"], "Muse 1.1 (Meta)");
     for r in results {
         assert_eq!(r["ok"], true, "{r}");
@@ -250,7 +250,7 @@ fn models_test_research_caching_files_and_html_panel() {
     assert_eq!(code, 0);
     assert!(out.contains("[ok]   xAI (Grok)"));
     assert!(out.contains("[ok]   Muse 1.1 (Meta)"));
-    assert!(out.contains("[ok]   Perplexity (Sonar)"));
+    assert!(out.contains("[ok]   Perplexity"));
 
     // Research auto-generates the slate when missing, then asks all 3 models.
     let baseline = chat_calls(&fake);
@@ -286,7 +286,7 @@ fn models_test_research_caching_files_and_html_panel() {
         .collect();
     for (pid, name) in [
         ("xai", "xAI (Grok)"),
-        ("perplexity", "Perplexity (Sonar)"),
+        ("perplexity", "Perplexity"),
         ("muse", "Muse 1.1 (Meta)"),
     ] {
         assert_eq!(by[pid]["ok"], true);
@@ -371,7 +371,7 @@ fn models_test_research_caching_files_and_html_panel() {
     let html = fs::read_to_string(&html_path).unwrap();
     assert!(html.contains("AI research panel"));
     assert!(html.contains("xAI (Grok)"));
-    assert!(html.contains("Perplexity (Sonar)"));
+    assert!(html.contains("Perplexity"));
     assert!(html.contains("Muse 1.1 (Meta)"));
     assert!(html.contains("xai-STRATEGY-IDEA"));
     assert!(html.contains("perplexity-STRATEGY-IDEA"));
@@ -541,7 +541,7 @@ fn ask_and_strategy_cli_and_mcp_tools() {
     );
     assert_eq!(code, 0);
     assert!(out.contains("AI ANSWERS · asked"));
-    assert!(out.contains("── Perplexity (Sonar)"));
+    assert!(out.contains("── Perplexity"));
     assert!(out.contains("Sources:"));
     assert!(out.contains("Saved JSON:"));
 
@@ -671,7 +671,7 @@ fn ask_and_strategy_cli_and_mcp_tools() {
 
     // Tools list includes the four AI tools with expected annotations.
     let tools = by_id[&2]["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 32);
+    assert_eq!(tools.len(), 35);
     let tool = |name: &str| {
         tools
             .iter()
@@ -858,7 +858,7 @@ fn dashboard_ai_research_button_and_route() {
     assert_eq!(status, 200);
     assert!(body.contains("AI research panel"));
     assert!(body.contains("xAI (Grok)"));
-    assert!(body.contains("Perplexity (Sonar)"));
+    assert!(body.contains("Perplexity"));
     assert!(body.contains("Muse 1.1 (Meta)"));
     assert!(body.contains("-STRATEGY-IDEA"));
     assert!(body.contains("Consensus: AVOID"));
@@ -1067,7 +1067,7 @@ fn dashboard_key_panel_saves_keys_clearly_tests_and_removes() {
         .collect();
     assert_eq!(by["muse"]["model"], "muse-ember-test");
     assert_eq!(by["xai"]["name"], "xAI (Grok)");
-    assert_eq!(by["perplexity"]["name"], "Perplexity (Sonar)");
+    assert_eq!(by["perplexity"]["name"], "Perplexity");
 
     // Test a single provider row.
     let before = chat_calls(&fake);

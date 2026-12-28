@@ -1,0 +1,129 @@
+//! Trade Intelligence page: the interactive knowledge map plus, when served by
+//! the dashboard, the trade checker and idea finder.
+
+use crate::config::Config;
+use crate::knowledge::{self, KnowledgeMap};
+use crate::performance::strategy_dir;
+use crate::playbook_html::{dashboard_links, nav_html, CSS};
+use crate::util::write_private_atomic;
+use std::path::PathBuf;
+
+const PAGE_CSS: &str = include_str!("intelligence.css");
+const PAGE_JS: &str = include_str!("intelligence.js");
+
+const FORMS: &str = r#"
+<div class="ti-grid">
+  <form class="ti-card" id="ti-check">
+    <h2>Check a trade</h2>
+    <p class="ti-sub">Type it the way you would say it. Include the ticker in capitals, your buy price, sell price and stop.</p>
+    <label for="ti-text">Your trade</label>
+    <textarea id="ti-text" maxlength="500" placeholder="Buy 50 AAPL at 190, sell at 192.50, stop 188.75, hold 24 hours"></textarea>
+    <details id="ti-manual"><summary>Enter the numbers in boxes instead</summary>
+      <div class="ti-fields">
+        <label>Ticker<input id="ti-symbol" autocapitalize="characters" autocomplete="off" spellcheck="false"></label>
+        <label>Shares<input id="ti-shares" inputmode="decimal" autocomplete="off"></label>
+        <label>Buy at<input id="ti-entry" inputmode="decimal" autocomplete="off"></label>
+        <label>Sell at<input id="ti-target" inputmode="decimal" autocomplete="off"></label>
+        <label>Stop loss<input id="ti-stop" inputmode="decimal" autocomplete="off"></label>
+        <label>Hold for<select id="ti-hold"><option value="1">Same day</option><option value="2" selected>About 24 hours</option><option value="3">3 sessions</option><option value="5">5 sessions</option></select></label>
+      </div>
+    </details>
+    <div class="ti-actions"><button class="primary ti-go" id="ti-check-btn" type="submit">Check this trade</button><span class="ti-msg" id="ti-check-msg" role="status"></span></div>
+  </form>
+  <form class="ti-card" id="ti-ideas">
+    <h2>Find me a trade</h2>
+    <p class="ti-sub">Scans about 190 stocks across every sector for setups that fit your move, your account size, and made money on that stock before.</p>
+    <div class="ti-fields">
+      <label>Smallest move ($)<input id="ti-min" inputmode="decimal" value="1"></label>
+      <label>Largest move ($)<input id="ti-max" inputmode="decimal" value="3"></label>
+      <label>Hold up to<select id="ti-maxhold"><option value="1">Same day</option><option value="2">About 24 hours</option><option value="3" selected>3 sessions</option><option value="5">5 sessions</option></select></label>
+      <label>Highest share price ($)<input id="ti-maxprice" inputmode="decimal" autocomplete="off" placeholder="Fits account"></label>
+    </div>
+    <div class="ti-actions"><button class="ti-go" id="ti-ideas-btn" type="submit">Find ideas</button><span class="ti-msg" id="ti-ideas-msg" role="status"></span></div>
+    <h3>Used for both</h3>
+    <div class="ti-fields">
+      <label>Account size ($)<input id="ti-account" inputmode="decimal" autocomplete="off" placeholder="10000"></label>
+      <label>Risk per trade (%)<input id="ti-risk" inputmode="decimal" value="1"></label>
+    </div>
+    <label><input type="checkbox" id="ti-ai" checked>Use AI: Perplexity for news, Muse and Grok as blind reviewers (uses your API credit)</label>
+  </form>
+</div>
+<section id="ti-results" aria-live="polite"></section>
+"#;
+
+pub fn render(map: &KnowledgeMap, dashboard: bool) -> String {
+    // "<" is escaped so user-supplied knowledge files cannot close the script.
+    let data = serde_json::to_string(map)
+        .unwrap_or_else(|_| "{}".into())
+        .replace('<', "\\u003c");
+    let nav = if dashboard {
+        nav_html("orchestrator", &dashboard_links())
+    } else {
+        String::new()
+    };
+    let lede = if dashboard {
+        "Give it a trade and it answers yes, no or change this, with reasons. The rules come from the map below, the odds from the stock's own history, and the news from Perplexity."
+    } else {
+        "This is a saved copy of the map. To check a trade or find ideas, run <code>investor-mcp dashboard --open</code> and choose Trade Intelligence."
+    };
+    let warnings = if map.warnings.is_empty() {
+        String::new()
+    } else {
+        let list: String = map
+            .warnings
+            .iter()
+            .map(|w| {
+                let w = w.replace('&', "&amp;").replace('<', "&lt;");
+                format!("<div>{w}</div>")
+            })
+            .collect();
+        format!("<div class=\"banner amber\"><b>Some of your knowledge files were skipped.</b>{list}</div>")
+    };
+    format!(
+        r#"<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark">
+<title>Trade Intelligence</title><style>{CSS}{PAGE_CSS}</style></head><body><div class="wrap">{nav}
+<header class="hero"><h1>Trade <span>Intelligence</span></h1><p class="lede">{lede}</p></header>{auto_banner}{warnings}
+{forms}
+<section class="ti-map" id="ti-map"><h2 id="ti-map-title">The trading knowledge map</h2>
+<p class="ti-sub">{nodes} pieces of trading knowledge and {strategies} strategies. Select any of them for the reasoning and its source.</p>
+<div class="ti-legend"><span class="p"><i></i>Passed</span><span class="f"><i></i>Failed</span><span><i></i>Not checked yet</span><span class="g"><i></i>Guidance, not scored</span></div>
+<div id="ti-canvas"></div></section>
+<div class="ti-sheet" id="ti-sheet" role="dialog" aria-label="Details" hidden></div>
+<footer class="foot"><div>Research, not advice. Past bars do not predict the next one, and a stop can fill below its price. This app never places orders.</div></footer>
+</div><script type="application/json" id="ti-data">{data}</script><script>{PAGE_JS}</script></body></html>"#,
+        forms = if dashboard { FORMS } else { "" },
+        auto_banner = if dashboard {
+            "<div class=\"banner green\"><b>Wired into every slate:</b> 7 Plays, Daily Mover and Ride &amp; Sell are automatically checked with these rules, their own price history and — when keys are set — Perplexity news plus blind Muse/Grok second opinions before a play is shown; NO_GO candidates are dropped and replaced. Use this page for manual checks and custom idea scans.</div>"
+        } else {
+            ""
+        },
+        nodes = map.nodes.len(),
+        strategies = map.strategies.len(),
+    )
+}
+
+/// Save the map as a standalone page next to the other strategy pages.
+pub fn save_static(cfg: &Config) -> Result<PathBuf, String> {
+    let path = strategy_dir(cfg, crate::orchestrator::STRATEGY_ID).join("latest.html");
+    write_private_atomic(&path, render(&knowledge::load(cfg), false).as_bytes())?;
+    Ok(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn page_embeds_the_map_safely() {
+        let mut m = knowledge::builtin();
+        m.nodes[0].claim = "</script><script>alert(1)</script>".into();
+        m.warnings.push("<img src=x>".into());
+        for dashboard in [true, false] {
+            let h = render(&m, dashboard);
+            assert!(!h.contains("<script>alert(1)"));
+            assert!(!h.contains("<img src=x>"));
+            assert_eq!(h.contains("id=\"ti-check\""), dashboard);
+        }
+    }
+}

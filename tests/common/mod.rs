@@ -127,6 +127,9 @@ pub fn model_env(fake: &FakeServer, home: &std::path::Path) -> Vec<(String, Stri
         ("PERPLEXITY_API_KEY".into(), "pplx-test-secret-0002".into()),
         ("MODEL_API_KEY".into(), "muse-test-secret-0003".into()),
         ("INVESTOR_LLM_TIMEOUT".into(), "30".into()),
+        // Keep automatic Trade Intelligence AI review out of research tests
+        // that assert exact provider call counts; dedicated tests override it.
+        ("INVESTOR_TRADE_MIND_AI".into(), "0".into()),
     ]);
     env
 }
@@ -218,11 +221,20 @@ fn handle_conn(
 pub const FIXTURE_SYMBOLS: &[&str] = &[
     "AAPL", "MSFT", "SPY", "NVDA", "QQQ", "IWM", "XLK", "XLF", "XLE", "XLV", "XLY", "XLP", "XLI",
     "XLU", "GLD", "TLT", "SH", "PSQ", "AMZN", "GOOGL", "META", "TSLA", "AVGO", "NFLX", "AMD",
-    "JPM", "COST", "DIA",
+    "JPM", "COST", "DIA", "F", "SOFI", "AAL", "BAC", "INTC", "PFE", "CMCSA", "HBAN",
 ];
 
 pub fn bar_close(symbol: &str, i: usize) -> f64 {
     let (base, slope) = match symbol {
+        // Low-share-price fixtures for small-account / volume-concept tests.
+        "F" => (22.0, 0.02),
+        "SOFI" => (35.0, 0.03),
+        "AAL" => (48.0, 0.02),
+        "BAC" => (60.0, 0.04),
+        "INTC" => (72.0, 0.02),
+        "PFE" => (82.0, 0.01),
+        "CMCSA" => (30.0, 0.01),
+        "HBAN" => (25.0, 0.02),
         "AAPL" => (100.0, 0.12),
         "MSFT" => (150.0, 0.10),
         "SPY" => (400.0, 0.08),
@@ -277,6 +289,32 @@ pub fn bars_json(symbol: &str, n: usize) -> String {
             "interpolated": false
         }));
     }
+    serde_json::json!({"symbol": symbol, "historicals": rows}).to_string()
+}
+
+/// 900 daily bars ending at the symbol's quoted price: a steady rise with a
+/// regular two-day dip and recovery, on enough volume to be tradeable.
+fn dip_bars_json(symbol: &str) -> String {
+    let n = 900usize;
+    let end = last_close(symbol, 260);
+    let close = |i: usize| {
+        let wave = [0.0, 0.7, 1.4, 0.2, -1.0, 0.3][(i + 6 - (n - 1) % 6 + 4) % 6];
+        end + 1.0 - (n - 1 - i) as f64 * 0.05 + wave
+    };
+    let rows: Vec<serde_json::Value> = (0..n)
+        .map(|i| {
+            let c = close(i);
+            let o = if i == 0 { c } else { close(i - 1) };
+            let (y, m, d) = investor_mcp::util::civil_from_days(19_400 + i as i64);
+            serde_json::json!({
+                "begins_at": format!("{y:04}-{m:02}-{d:02}T00:00:00Z"),
+                "open_price": format!("{o:.4}"), "close_price": format!("{c:.4}"),
+                "high_price": format!("{:.4}", o.max(c) + 0.4),
+                "low_price": format!("{:.4}", o.min(c) - 0.4),
+                "volume": 5_000_000
+            })
+        })
+        .collect();
     serde_json::json!({"symbol": symbol, "historicals": rows}).to_string()
 }
 
@@ -335,6 +373,10 @@ pub fn market_router(
         if let Some(rest) = path_only.strip_prefix("/marketdata/historicals/") {
             let sym = rest.trim_end_matches('/').to_ascii_uppercase();
             if known_symbol(&sym) {
+                if sym == "COST" && query.contains("5year") {
+                    // Long, choppy uptrend whose dips reliably bounce.
+                    return FakeReply::json(200, dip_bars_json(&sym));
+                }
                 return FakeReply::json(200, bars_json(&sym, 260));
             }
             return FakeReply::json(404, r#"{"detail":"Not found."}"#.into());
@@ -769,17 +811,27 @@ pub fn market_router(
             return FakeReply::json(200, r#"{"results":[]}"#.into());
         }
         // --- OpenAI-compatible AI providers (Muse, xAI, Perplexity) ---
-        if path_only.ends_with("/chat/completions") && method == "POST" {
+        let agent_api = path_only == "/v1/agent";
+        if (agent_api || path_only.ends_with("/chat/completions")) && method == "POST" {
             let req: serde_json::Value =
                 serde_json::from_str(body).unwrap_or(serde_json::Value::Null);
-            let model = req["model"].as_str().unwrap_or("").to_string();
+            if agent_api
+                && (req.get("messages").is_some() || req["tools"][0]["type"] != "web_search")
+            {
+                return FakeReply::json(400, r#"{"error":{"message":"unknown field"}}"#.into());
+            }
+            let model = req["model"]
+                .as_str()
+                .or(req["effort"].as_str())
+                .unwrap_or("")
+                .to_string();
             let lower = model.to_lowercase();
-            let provider = if lower.contains("grok") {
+            let provider = if agent_api {
+                "perplexity"
+            } else if lower.contains("grok") {
                 "xai"
             } else if lower.contains("muse") {
                 "muse"
-            } else if lower.contains("sonar") {
-                "perplexity"
             } else {
                 "other"
             };
@@ -787,6 +839,7 @@ pub fn market_router(
                 .as_array()
                 .and_then(|arr| arr.iter().rev().find(|m| m["role"] == "user"))
                 .and_then(|m| m["content"].as_str())
+                .or(req["input"].as_str())
                 .unwrap_or("")
                 .to_string();
             if lower.contains("fail") {
@@ -831,6 +884,32 @@ pub fn market_router(
                     "plays": plays
                 })
                 .to_string()
+            } else if user_text.contains("task=blind_review") {
+                assert!(
+                    !FIXTURE_SYMBOLS.iter().any(|s| user_text
+                        .split(|c: char| !c.is_alphanumeric())
+                        .any(|w| w == *s)),
+                    "ticker leaked: {user_text}"
+                );
+                format!(
+                    r#"{{"verdict":"CONFIRM","summary":"{provider} blind view","risks":["small sample"]}}"#
+                )
+            } else if user_text.contains("task=check_trade") {
+                // MSFT draws a veto; everything else an enthusiastic yes that
+                // also tries to rewrite the plan.
+                let verdict = if user_text.contains("SYMBOL=MSFT") {
+                    "AVOID"
+                } else {
+                    "CONFIRM"
+                };
+                serde_json::json!({
+                    "verdict": verdict, "confidence": 90,
+                    "summary": format!("{provider} trade check <script>alert(1)</script>"),
+                    "events": [{"date": "2026-12-30", "event": "Fed minutes", "impact": "could move the market"}],
+                    "risks": ["fixture risk"], "supports": ["fixture support"],
+                    "watch": "fixture watch", "target": 9999, "shares": 9999
+                })
+                .to_string()
             } else if user_text.contains("task=propose_new_strategy") {
                 format!("{provider}-STRATEGY-PROPOSAL: Rule 1 — rank S&P 500 stocks by 1-month relative strength. Rule 2 — enter a midday pullback to SMA20. Rule 3 — stop 1.5 ATR, sell 50% at 1.5R, exit by day 7.")
             } else {
@@ -843,14 +922,20 @@ pub fn market_router(
                 "choices": [{"index": 0, "message": {"role": "assistant", "content": content}, "finish_reason": "stop"}],
                 "usage": {"prompt_tokens": 120, "completion_tokens": 80, "total_tokens": 200}
             });
-            if provider == "perplexity" {
-                resp["citations"] = serde_json::json!([
-                    "https://example.com/news/aapl",
-                    "https://example.com/news/market"
-                ]);
-                resp["search_results"] = serde_json::json!([
-                    {"title": "Fake news", "url": "https://example.com/news/aapl"}
-                ]);
+            if agent_api {
+                resp = serde_json::json!({
+                    "id": "resp_fake", "object": "response", "status": "completed",
+                    "model": "vendor/fake", "error": null,
+                    "output": [
+                        {"type": "search_results", "queries": ["q"], "results": [
+                            {"id": 1, "title": "Fake news", "url": "https://example.com/news/aapl"},
+                            {"id": 2, "title": "Market", "url": "https://example.com/news/market"}
+                        ]},
+                        {"type": "message", "role": "assistant", "status": "completed",
+                         "content": [{"type": "output_text", "text": content, "annotations": []}]}
+                    ],
+                    "usage": {"input_tokens": 120, "output_tokens": 80, "total_tokens": 200}
+                });
             }
             if provider == "xai" && req.get("search_parameters").is_some() {
                 resp["citations"] = serde_json::json!(["https://example.com/xai/live"]);
@@ -917,7 +1002,8 @@ pub fn run_bin(
     if let Some(data) = stdin_data {
         use std::io::Write as _;
         let mut stdin = child.stdin.take().expect("stdin");
-        stdin.write_all(data.as_bytes()).expect("write stdin");
+        // A command may reject its arguments and exit before reading stdin.
+        let _ = stdin.write_all(data.as_bytes());
     } else {
         drop(child.stdin.take());
     }

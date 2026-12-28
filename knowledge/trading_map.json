@@ -1,0 +1,285 @@
+{
+  "version": 1,
+  "title": "Trading intelligence map",
+  "branches": [
+    {"id": "math", "label": "Trade math", "summary": "Whether the numbers can work before any opinion about the stock."},
+    {"id": "risk", "label": "Risk and size", "summary": "How much you lose when you are wrong, and whether you survive a run of it."},
+    {"id": "evidence", "label": "Evidence", "summary": "What this exact plan did on this stock's own past bars."},
+    {"id": "regime", "label": "Market and trend", "summary": "Whether the broad market and the stock's own trend are with you."},
+    {"id": "execution", "label": "Execution", "summary": "Whether you can really get the prices in the plan."},
+    {"id": "events", "label": "Events and news", "summary": "Scheduled or breaking news that can jump over a stop."},
+    {"id": "process", "label": "Process", "summary": "Habits that keep one trader's results from drifting."},
+    {"id": "rules", "label": "Account rules", "summary": "Regulation and tax rules that touch fast trading."}
+  ],
+  "nodes": [
+    {
+      "id": "breakeven", "branch": "math", "label": "Know your breakeven win rate", "basis": "math",
+      "claim": "Target size and stop size together set the share of trades you must win just to finish flat.",
+      "why": "Breakeven win rate = (risk + costs) / (risk + reward). A $1 target with a $2 stop needs about two wins in three before you make a cent. A big reward-to-risk ratio is not an edge by itself: farther targets get hit less often.",
+      "rule": {"fact": "rr", "op": ">=", "value": 1.0, "severity": "warn", "weight": 1,
+        "pass": "Reward is {rr}x the risk, so you need to win {breakeven_win_pct}% of the time to break even.",
+        "fail": "Reward is only {rr}x the risk. You would need to win {breakeven_win_pct}% of the time just to break even."}
+    },
+    {
+      "id": "costs", "branch": "math", "label": "Costs eat small targets", "basis": "math",
+      "claim": "On a $1 to $3 target, spread and slippage are a real share of the profit.",
+      "why": "Costs are charged on every trade, winners and losers. The smaller the target, the larger the share they take.",
+      "rule": {"fact": "cost_pct_of_target", "op": "<=", "value": 10, "severity": "warn", "weight": 2,
+        "pass": "Estimated round-trip cost is {cost_pct_of_target}% of the target.",
+        "fail": "Estimated round-trip cost takes {cost_pct_of_target}% of the target before you start."}
+    },
+    {
+      "id": "reachable", "branch": "math", "label": "Can price get there in time?", "basis": "math",
+      "claim": "A target should fit the stock's normal movement over the time you plan to hold.",
+      "why": "Typical travel grows with roughly the square root of time. The check divides the target (in average daily ranges, ATR) by the square root of the sessions held.",
+      "rule": {"fact": "target_reach", "op": "<=", "value": 1.25, "severity": "warn", "weight": 2,
+        "pass": "The target is {target_atr} average daily ranges away, reachable in {hold_sessions} session(s).",
+        "fail": "The target is {target_atr} average daily ranges away. That is a stretch for {hold_sessions} session(s)."}
+    },
+    {
+      "id": "risk-per-trade", "branch": "risk", "label": "Cap the loss per trade at 2%", "basis": "practitioner",
+      "claim": "Do not let one stopped trade cost more than 2% of the account. This app sizes to 1% or less.",
+      "why": "Alexander Elder teaches 2% per trade as a ceiling so that no single loss does lasting damage.",
+      "sources": [{"title": "Elder, The New Sell and Sell Short: risk control", "url": "https://www.oreilly.com/library/view/the-new-sell/9781118005576/h2_elde_9781118005576_oeb_c02_r1.html"}],
+      "caveat": "2% is a convention, not a law. It limits planned loss; a gap can still exceed it.",
+      "rule": {"fact": "risk_pct_account", "op": "<=", "value": 2, "severity": "warn", "weight": 3,
+        "pass": "If the stop is hit you lose {risk_pct_account}% of the account.",
+        "fail": "If the stop is hit you lose {risk_pct_account}% of the account. The ceiling is 2%."}
+    },
+    {
+      "id": "monthly-stop", "branch": "risk", "label": "Stop for the month at 6%", "basis": "practitioner",
+      "claim": "Keep total open risk under 6% of the account, and stop trading for the month after losing 6%.",
+      "why": "Elder's second rule targets a slow run of losses, which the per-trade cap does not catch.",
+      "sources": [{"title": "Elder's 6 percent rule, Incredible Charts", "url": "https://www.incrediblecharts.com/trading/6_percent_rule.php"}],
+      "caveat": "Not tested automatically: the app cannot see your real monthly results."
+    },
+    {
+      "id": "concentration", "branch": "risk", "label": "Do not bet the account on one ticker", "basis": "practitioner",
+      "claim": "Keep one short-term position to about a quarter of the account.",
+      "why": "A tight stop makes a huge position look low-risk on paper. An overnight gap ignores the stop, and then position size is what hurts.",
+      "caveat": "25% is this app's setting. Change it in your own knowledge file.",
+      "rule": {"fact": "position_pct_account", "op": "<=", "value": 25, "severity": "warn", "weight": 2,
+        "pass": "The position uses {position_pct_account}% of the account.",
+        "fail": "The position uses {position_pct_account}% of the account, so one bad gap could do lasting damage."}
+    },
+    {
+      "id": "stop-noise", "branch": "risk", "label": "Put the stop outside normal noise", "basis": "practitioner",
+      "claim": "Set the stop from the stock's own volatility, not from a round dollar amount.",
+      "why": "The Turtle traders set stops from average true range. A stop well inside one day's normal range is often hit by routine movement even when the idea is right.",
+      "sources": [{"title": "Turtle money management, Tradeciety", "url": "https://tradeciety.com/money-management-turtle-traders"}],
+      "rule": {"fact": "stop_atr", "op": ">=", "value": 0.75, "severity": "warn", "weight": 3,
+        "pass": "The stop is {stop_atr} average daily ranges away, outside most routine movement.",
+        "fail": "The stop is only {stop_atr} average daily ranges away. Ordinary movement could take you out."}
+    },
+    {
+      "id": "max-stop", "branch": "risk", "label": "Cut every loss by 7 to 8%", "basis": "practitioner",
+      "claim": "Never let a position fall more than 7 to 8% below what you paid.",
+      "why": "William O'Neil treats this as absolute, because deep losses need much larger gains to recover.",
+      "sources": [{"title": "O'Neil's trading rules, Advisor Perspectives", "url": "https://www.advisorperspectives.com/commentaries/2019/09/12/an-investors-desktop-guide-to-trading-part-ii"}],
+      "rule": {"fact": "stop_pct", "op": "<=", "value": 8, "severity": "warn", "weight": 2,
+        "pass": "The stop limits the planned loss to {stop_pct}% of the entry price.",
+        "fail": "The stop is {stop_pct}% below entry, past the 8% limit."}
+    },
+    {
+      "id": "positive-history", "branch": "evidence", "label": "The plan made money on past bars", "basis": "math",
+      "claim": "Replay the same entry, target, stop and holding time on the stock's own history before trusting it.",
+      "why": "Results are in R, where 1R is the amount risked. An average above zero after costs means the shape of the plan has worked on this stock. When a stop and target fall on the same day, the replay counts the stop.",
+      "rule": {"fact": "hist_avg_r", "op": ">", "value": 0, "severity": "warn", "weight": 4, "required": true,
+        "pass": "Replayed over {hist_trades} past trades, this plan averaged {hist_avg_r}R after costs.",
+        "fail": "Replayed over {hist_trades} past trades, this plan averaged {hist_avg_r}R after costs. It lost money."}
+    },
+    {
+      "id": "clearly-losing", "branch": "evidence", "label": "Reject plans that clearly lost", "basis": "math",
+      "claim": "If the replay loses by more than luck explains, the answer is no.",
+      "why": "The t-score compares the average result with its own scatter. Below about -1.6, bad luck is an unlikely explanation.",
+      "rule": {"fact": "hist_t", "op": ">", "value": -1.6, "severity": "block", "weight": 3,
+        "pass": "The replay does not show a clear losing pattern (t-score {hist_t}).",
+        "fail": "The replay lost money consistently (t-score {hist_t}). Do not take it in this form."}
+    },
+    {
+      "id": "sample", "branch": "evidence", "label": "Enough trades to mean something", "basis": "math",
+      "claim": "Fewer than 30 past trades is an anecdote.",
+      "why": "Small samples swing widely. Thirty is a floor for reading an average at all, not proof.",
+      "rule": {"fact": "hist_trades", "op": ">=", "value": 30, "severity": "warn", "weight": 2, "required": true,
+        "pass": "{hist_trades} past trades is enough to read an average.",
+        "fail": "Only {hist_trades} past trades matched. That is too few to rely on."}
+    },
+    {
+      "id": "stable", "branch": "evidence", "label": "It worked in both halves", "basis": "research",
+      "claim": "Try enough variations and one will look brilliant by accident, so ask for results that hold up in separate periods.",
+      "why": "Bailey and co-authors show that strong simulated results are easy to produce after testing a fairly small number of variations. The app splits history in two, requires a profit in each half, and raises its bar as it tests more ideas.",
+      "sources": [{"title": "Bailey et al. 2014, Pseudo-Mathematics and Financial Charlatanism", "url": "https://scholarworks.wmich.edu/math_pubs/40/"}],
+      "rule": {"fact": "hist_both_halves", "op": "is_true", "severity": "warn", "weight": 2,
+        "pass": "The plan was profitable in both the older and the newer half of the history.",
+        "fail": "The plan was not profitable in both halves of the history, so the average may be luck."}
+    },
+    {
+      "id": "market-trend", "branch": "regime", "label": "Is the market above its 200-day line?", "basis": "research",
+      "claim": "Long trades have had a calmer backdrop when the index is above its long-term average.",
+      "why": "Meb Faber tested a 10-month average, close to the 200-day line, across asset classes and reported equity-like returns with lower volatility and drawdown.",
+      "sources": [{"title": "Faber, A Quantitative Approach to Tactical Asset Allocation", "url": "https://www.scribd.com/doc/116881446/SSRN-id962461"}],
+      "caveat": "That study moved between asset classes monthly. Using it as a filter for short swings is an extension.",
+      "rule": {"fact": "spy_vs_sma200_pct", "op": ">", "value": 0, "severity": "warn", "weight": 2,
+        "pass": "SPY is {spy_vs_sma200_pct}% above its 200-day average.",
+        "fail": "SPY is {spy_vs_sma200_pct}% from its 200-day average, on the wrong side for long trades."}
+    },
+    {
+      "id": "stock-trend", "branch": "regime", "label": "Buy strength's dips, not weakness", "basis": "practitioner",
+      "claim": "Look for long trades in stocks above their own 200-day average.",
+      "why": "Larry Connors uses the 200-day average to decide which side to trade: buy setups above it, not below.",
+      "sources": [{"title": "RSI(2), StockCharts ChartSchool", "url": "https://chartschool.stockcharts.com/table-of-contents/trading-strategies-and-models/trading-strategies/rsi-2"}],
+      "rule": {"fact": "price_vs_sma200_pct", "op": ">", "value": 0, "severity": "warn", "weight": 2,
+        "pass": "The stock is {price_vs_sma200_pct}% above its 200-day average.",
+        "fail": "The stock is {price_vs_sma200_pct}% from its 200-day average, so this buys into a downtrend."}
+    },
+    {
+      "id": "volume", "branch": "regime", "label": "Unusual volume is information", "basis": "research",
+      "claim": "Stocks with unusually high volume tended to rise over the following month.",
+      "why": "Gervais, Kaniel and Mingelgrin link the effect to visibility: attention brings new buyers.",
+      "sources": [{"title": "Gervais, Kaniel, Mingelgrin 2001, Journal of Finance", "url": "https://econpapers.repec.org/RePEc:bla:jfinan:v:56:y:2001:i:3:p:877-919"}],
+      "caveat": "The effect was measured over a month, not a day.",
+      "rule": {"fact": "rvol", "op": ">=", "value": 1.0, "severity": "info", "weight": 1,
+        "pass": "Latest volume is {rvol}x the 20-day average.",
+        "fail": "Latest volume is {rvol}x the 20-day average, so nobody new is showing up."}
+    },
+    {
+      "id": "liquidity", "branch": "execution", "label": "Trade where there is real volume", "basis": "practitioner",
+      "claim": "Stick to stocks that trade at least $20 million a day.",
+      "why": "Thin stocks have wide spreads and move against your own order. This matches the floor the Daily Mover already uses.",
+      "rule": {"fact": "dollar_volume_m", "op": ">=", "value": 20, "severity": "block", "weight": 2, "required": true,
+        "pass": "About ${dollar_volume_m}M trades per day.",
+        "fail": "Only about ${dollar_volume_m}M trades per day, too thin for a small-target trade."}
+    },
+    {
+      "id": "spread", "branch": "execution", "label": "Check the live spread", "basis": "math",
+      "claim": "The gap between bid and ask should be a small part of the target.",
+      "why": "Buying at the ask and selling at the bid hands over the spread immediately.",
+      "caveat": "Quotes outside market hours are often wide. Check again after the open.",
+      "rule": {"fact": "spread_pct_of_target", "op": "<=", "value": 15, "severity": "info", "weight": 1,
+        "pass": "The live spread is {spread_pct_of_target}% of the target.",
+        "fail": "The live spread is {spread_pct_of_target}% of the target right now. Use limit orders and check again during market hours."}
+    },
+    {
+      "id": "no-chase", "branch": "execution", "label": "Do not chase", "basis": "practitioner",
+      "claim": "On a pullback plan, your buy limit belongs at or below the current price.",
+      "why": "Paying up shrinks the target and widens the risk at the same time.",
+      "rule": {"fact": "chase_atr", "op": "<=", "value": 0.1, "severity": "warn", "weight": 2,
+        "pass": "The entry does not pay up from the current price.",
+        "fail": "The entry pays {chase_atr} average daily ranges above the current price."}
+    },
+    {
+      "id": "halted", "branch": "execution", "label": "Never plan around a halted stock", "basis": "practitioner",
+      "claim": "A halted stock can reopen anywhere.",
+      "why": "Your stop does nothing during a halt.",
+      "rule": {"fact": "halted", "op": "is_false", "severity": "block", "weight": 1,
+        "pass": "The stock is trading normally.", "fail": "Trading is halted."}
+    },
+    {
+      "id": "earnings", "branch": "events", "label": "Be out before earnings", "basis": "practitioner",
+      "claim": "A short swing should not be open when the company reports.",
+      "why": "Earnings gaps jump straight past stops, which turns a planned $1 loss into an unplanned one. The Ride & Sell strategy in this app follows the same rule.",
+      "rule": {"fact": "earnings_conflict", "op": "is_false", "severity": "block", "weight": 3, "required": true,
+        "pass": "No earnings report falls inside the holding window.",
+        "fail": "An earnings report falls inside the holding window."}
+    },
+    {
+      "id": "headlines", "branch": "events", "label": "Read the recent headlines", "basis": "practitioner",
+      "claim": "Fresh negative news changes what a dip means.",
+      "why": "A dip on no news and a dip on a probe look the same on a chart.",
+      "caveat": "Headline tone is keyword-based and crude. Read the headlines yourself.",
+      "rule": {"fact": "news_negative", "op": "is_false", "severity": "warn", "weight": 2,
+        "pass": "Recent headlines do not read as negative.",
+        "fail": "Recent headlines lean negative. Read them before buying the dip."}
+    },
+    {
+      "id": "live-research", "branch": "events", "label": "Ask what the chart cannot see", "basis": "practitioner",
+      "claim": "Search the live web for events inside the holding window.",
+      "why": "Perplexity looks for rulings, offerings, guidance, analyst moves and economic releases. Its answer can lower a rating but never raise one, because a persuasive story is not evidence.",
+      "caveat": "AI research can be wrong or out of date. Open the linked sources."
+    },
+    {
+      "id": "most-lose", "branch": "process", "label": "Respect the base rate", "basis": "research",
+      "claim": "Fewer than 1% of day traders in a large Taiwan study could reliably beat costs.",
+      "why": "Barber, Lee, Liu and Odean studied a whole market over 15 years. Skill exists, but it is rare, so the default answer to a new idea should be no.",
+      "sources": [{"title": "Barber, Lee, Liu, Odean 2014, Journal of Financial Markets", "url": "https://econpapers.repec.org/RePEc:eee:finmar:v:18:y:2014:i:c:p:1-24"}]
+    },
+    {
+      "id": "disposition", "branch": "process", "label": "Do not nurse losers", "basis": "research",
+      "claim": "Investors tend to sell winners too early and hold losers too long.",
+      "why": "Terrance Odean found this in 10,000 brokerage accounts. Placing the stop and target when you enter takes the decision away from the moment you are tempted.",
+      "sources": [{"title": "Odean 1998, Are Investors Reluctant to Realize Their Losses?", "url": "https://faculty.haas.berkeley.edu/odean/papers/disposition/disposition.html"}]
+    },
+    {
+      "id": "journal", "branch": "process", "label": "Keep score on every idea", "basis": "practitioner",
+      "claim": "Track every recommendation, taken or not.",
+      "why": "Remembering only the good ones is how bad strategies survive. Every idea this page suggests goes in the shadow ledger on the Strategy Summary page."
+    },
+    {
+      "id": "day-trade-rule", "branch": "rules", "label": "The $25,000 day-trade rule is ending", "basis": "regulation",
+      "claim": "FINRA dropped the pattern day trader label and its $25,000 minimum, effective June 4, 2026.",
+      "why": "New intraday margin standards replace it. Brokers have until October 20, 2027 to switch over, so yours may still apply the old rule.",
+      "sources": [{"title": "FINRA Regulatory Notice 26-10", "url": "https://www.finra.org/rules-guidance/notices/26-10"}],
+      "caveat": "Ask your broker which rule applies to your account today."
+    },
+    {
+      "id": "wash-sale", "branch": "rules", "label": "Wash sales hit repeat trades", "basis": "regulation",
+      "claim": "Sell at a loss and buy the same stock within 30 days before or after, and the loss is generally not deductible right away.",
+      "why": "Swinging the same ticker every day triggers this constantly.",
+      "sources": [{"title": "Investor.gov: wash sales", "url": "https://www.investor.gov/introduction-investing/investing-basics/glossary/wash-sales"}],
+      "caveat": "General information, not tax advice."
+    }
+  ],
+  "strategies": [
+    {
+      "id": "range_swing", "label": "Range swing", "branch": "regime",
+      "summary": "Buy the low part of a wide weekly range in an uptrend and sell the bounce within about 24 hours.",
+      "why_better": "It buys near the bottom of the recent range instead of the middle, and uses a stock that already moves enough for the target.",
+      "basis": "practitioner",
+      "when": [
+        {"fact": "price_vs_sma200_pct", "op": ">", "value": 0, "label": "above its 200-day average"},
+        {"fact": "range_pos_5d", "op": "<=", "value": 0.35, "label": "in the bottom third of its 5-day range"},
+        {"fact": "avg_range_20d", "op": ">=", "value": 1.0, "label": "moving at least $1 on an average day"}
+      ],
+      "plan": {"setup": "limit", "entry_atr": -0.1, "stop_atr": 0.9, "target_atr": 0.9, "hold": 2}
+    },
+    {
+      "id": "rsi2_pullback", "label": "RSI(2) pullback", "branch": "regime",
+      "summary": "Buy a sharp two-day washout in a stock that is still in a long-term uptrend, then sell the snap-back.",
+      "why_better": "It waits for a sharp selloff rather than any small dip, with the long-term trend still up.",
+      "basis": "practitioner",
+      "sources": [{"title": "RSI(2), StockCharts ChartSchool", "url": "https://chartschool.stockcharts.com/table-of-contents/trading-strategies-and-models/trading-strategies/rsi-2"}],
+      "caveat": "Connors' version exits on a rebound signal. The fixed target and stop here are this app's adaptation.",
+      "when": [
+        {"fact": "price_vs_sma200_pct", "op": ">", "value": 0, "label": "above its 200-day average"},
+        {"fact": "rsi2", "op": "<=", "value": 10, "label": "with RSI(2) at 10 or lower"}
+      ],
+      "plan": {"setup": "limit", "entry_atr": 0.0, "stop_atr": 1.5, "target_atr": 1.25, "hold": 3}
+    },
+    {
+      "id": "volume_breakout", "label": "Volume breakout", "branch": "regime",
+      "summary": "Buy only if price clears the 20-day high after a day of heavy volume.",
+      "why_better": "The buy order fills only if the breakout really happens, and heavy volume shows new interest.",
+      "basis": "research",
+      "sources": [{"title": "Zarattini, Barbon, Aziz 2024, opening range breakouts", "url": "https://alexandria.unisg.ch/handle/20.500.14171/122125"}],
+      "caveat": "That study used 5-minute opening ranges and the most active stocks. This is a daily-bar version of the same idea.",
+      "when": [
+        {"fact": "price_vs_sma50_pct", "op": ">", "value": 0, "label": "above its 50-day average"},
+        {"fact": "dist_high20_atr", "op": "<=", "value": 0.4, "label": "just under its 20-day high"},
+        {"fact": "rvol", "op": ">=", "value": 1.3, "label": "on at least 1.3x normal volume"}
+      ],
+      "plan": {"setup": "breakout", "entry_atr": 0.05, "from": "high20", "stop_atr": 1.0, "target_atr": 1.5, "hold": 3}
+    },
+    {
+      "id": "trend_dip", "label": "Trend dip", "branch": "regime",
+      "summary": "Buy a calm pullback to the 20-day average in a stock whose averages are stacked upward.",
+      "why_better": "It joins an established trend at its average price instead of after a run-up.",
+      "basis": "practitioner",
+      "when": [
+        {"fact": "trend_stacked", "op": "is_true", "label": "in a steady uptrend (20, 50 and 200-day averages in order)"},
+        {"fact": "price_vs_sma20_atr", "op": "between", "value": -0.75, "value2": 0.5, "label": "sitting near its 20-day average"},
+        {"fact": "rsi14", "op": "between", "value": 38, "value2": 60, "label": "neither overbought nor oversold"}
+      ],
+      "plan": {"setup": "limit", "entry_atr": -0.15, "stop_atr": 1.0, "target_atr": 1.5, "hold": 5}
+    }
+  ]
+}

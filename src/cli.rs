@@ -31,6 +31,13 @@ USAGE:
                                              Daily Mover slate: same-session $1–4+ stock swings, exit 15:50 ET
     investor-mcp ride-sell [--refresh] [--json] [--open]
                                              Ride & Sell slate: pre-earnings run-up, sell before the release
+    investor-mcp check \"buy 50 AAPL at 190, sell at 192.50, stop 188.75\"
+                       [--account N] [--risk PCT] [--no-ai] [--json]
+                                             Judge your trade: rules, its own history, live news
+    investor-mcp ideas [--min 1] [--max 3] [--hold 3] [--symbols A,B] [--account N] [--risk PCT]
+                       [--max-price N]                        [--top 3] [--no-ai] [--json]
+                                             Find swing trades that fit a $ move and tested well
+    investor-mcp knowledge [--json] [--open] The sourced knowledge map behind check and ideas
     investor-mcp summary [--json] [--open]   Strategy summary: shadow performance of every strategy/play
     investor-mcp dashboard [--port 8787] [--open] [--refresh]
                                              Local app on 127.0.0.1: 7 Plays, Daily Mover, Ride & Sell,
@@ -95,7 +102,7 @@ ENVIRONMENT:
 AI providers (optional, for research on the 7 plays and asking for new strategies):
     Muse 1.1 (Meta)   default model muse-ember-1.1
     xAI (Grok)        default model grok-4.20-0309-reasoning
-    Perplexity        default model sonar-pro (built-in live web search + citations)
+    Perplexity        default effort fast (Agent API, live web search + citations)
     Keys are stored owner-only (0600) in ~/.investor-mcp/secrets.json or read from env; they are
     never printed or returned. Models can be wrong or hallucinate — verify facts and citations.
 
@@ -120,6 +127,9 @@ pub fn run_with_args(args: &[String]) -> i32 {
         "review" | "play-review" => cmd_review(&args[1..]),
         "daily-mover" | "dailymover" | "mover" => cmd_strategy_cli(&args[1..], "daily_mover"),
         "ride-sell" | "ridesell" | "ride" => cmd_strategy_cli(&args[1..], "ride_sell"),
+        "check" | "trade-check" => cmd_check(&args[1..]),
+        "ideas" | "trade-ideas" => cmd_ideas(&args[1..]),
+        "knowledge" => cmd_knowledge(&args[1..]),
         "summary" | "strategy-summary" => cmd_summary(&args[1..]),
         "dashboard" => cmd_dashboard(&args[1..]),
         "models" => cmd_models(&args[1..]),
@@ -560,6 +570,291 @@ fn cmd_strategy_cli(rest: &[String], id: &str) -> i32 {
             1
         }
     }
+}
+
+/// Split `--flag value` pairs and bare switches from free text.
+fn split_flags(
+    rest: &[String],
+    valued: &[&str],
+    switches: &[&str],
+) -> Result<(HashMap<String, String>, Vec<String>), String> {
+    let mut flags = HashMap::new();
+    let mut words = Vec::new();
+    let mut it = rest.iter();
+    while let Some(a) = it.next() {
+        if switches.contains(&a.as_str()) {
+            flags.insert(a.clone(), String::new());
+        } else if valued.contains(&a.as_str()) {
+            let v = it.next().ok_or_else(|| format!("{a} needs a value"))?;
+            flags.insert(a.clone(), v.clone());
+        } else if a.starts_with("--") {
+            return Err(format!(
+                "unknown option '{a}'; supported: {}",
+                [valued, switches].concat().join(", ")
+            ));
+        } else {
+            words.push(a.clone());
+        }
+    }
+    Ok((flags, words))
+}
+
+fn flag_num(flags: &HashMap<String, String>, key: &str) -> Result<Option<f64>, String> {
+    flags
+        .get(key)
+        .map(|v| {
+            v.replace(['$', ','], "")
+                .parse::<f64>()
+                .map_err(|_| format!("{key} must be a number, got '{v}'"))
+        })
+        .transpose()
+}
+
+fn run_trade_tool(tool: &str, args: Result<(Value, bool), String>, show: fn(&Value)) -> i32 {
+    let (args, as_json) = match args {
+        Ok(x) => x,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return 2;
+        }
+    };
+    match Ctx::new(Config::from_env()).call(tool, &args) {
+        Ok(v) if as_json => {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&v).unwrap_or_else(|_| v.to_string())
+            );
+            0
+        }
+        Ok(v) => {
+            show(&v);
+            0
+        }
+        Err(e) => {
+            eprintln!("error: {e}");
+            1
+        }
+    }
+}
+
+fn cmd_check(rest: &[String]) -> i32 {
+    let args = split_flags(rest, &["--account", "--risk"], &["--no-ai", "--json"]).and_then(
+        |(flags, words)| {
+            if words.is_empty() {
+                return Err("describe the trade, for example: investor-mcp check \"buy 50 AAPL at 190, sell at 192.50, stop 188.75\"".into());
+            }
+            Ok((
+                json!({
+                    "text": words.join(" "),
+                    "account": flag_num(&flags, "--account")?,
+                    "risk_pct": flag_num(&flags, "--risk")?,
+                    "ai": !flags.contains_key("--no-ai"),
+                }),
+                flags.contains_key("--json"),
+            ))
+        },
+    );
+    run_trade_tool("trade_check", args, |v| {
+        print_trade(v);
+        println!("\n{}", v["disclaimer"].as_str().unwrap_or(""));
+    })
+}
+
+fn cmd_ideas(rest: &[String]) -> i32 {
+    let args = split_flags(
+        rest,
+        &[
+            "--max-price",
+            "--min",
+            "--max",
+            "--hold",
+            "--symbols",
+            "--account",
+            "--risk",
+            "--top",
+        ],
+        &["--no-ai", "--json"],
+    )
+    .and_then(|(flags, words)| {
+        if let Some(w) = words.first() {
+            return Err(format!(
+                "unexpected '{w}'; use --symbols {w} to pick stocks"
+            ));
+        }
+        let mut args = json!({"ai": !flags.contains_key("--no-ai")});
+        for (flag, key) in [
+            ("--max-price", "max_price"),
+            ("--min", "min_move"),
+            ("--max", "max_move"),
+            ("--hold", "max_hold_sessions"),
+            ("--account", "account"),
+            ("--risk", "risk_pct"),
+            ("--top", "top"),
+        ] {
+            if let Some(x) = flag_num(&flags, flag)? {
+                args[key] = if matches!(flag, "--hold" | "--top") {
+                    json!(x as i64)
+                } else {
+                    json!(x)
+                };
+            }
+        }
+        if let Some(s) = flags.get("--symbols") {
+            args["symbols"] = json!(s.split(',').map(str::trim).collect::<Vec<_>>());
+        }
+        Ok((args, flags.contains_key("--json")))
+    });
+    run_trade_tool("trade_ideas", args, |v| {
+        println!("\n{}", v["headline"].as_str().unwrap_or(""));
+        let f = &v["funnel"];
+        println!(
+            "Scanned {} stocks, {} live setups, {} fit your range, {} of those made money when replayed.",
+            f["stocks_scanned"], f["setups_live"], f["priced"], f["made_money_in_replay"]
+        );
+        for i in v["ideas"].as_array().into_iter().flatten() {
+            print_trade(i);
+        }
+        println!("\n{}", v["disclaimer"].as_str().unwrap_or(""));
+    })
+}
+
+fn print_plan(p: &Value) {
+    let usd = |k: &str| format!("${:.2}", p[k].as_f64().unwrap_or(0.0));
+    print!(
+        "  {} {} · sell {} · stop {} · out by {}",
+        p["order"].as_str().unwrap_or("Buy"),
+        usd("entry"),
+        usd("target"),
+        usd("stop"),
+        p["exit_by"].as_str().unwrap_or("")
+    );
+    match p["shares"].as_f64() {
+        Some(s) => println!(
+            " · {s} shares (+{} / -{})",
+            usd("gain_at_target"),
+            usd("loss_at_stop")
+        ),
+        None => println!(),
+    }
+}
+
+fn print_trade(v: &Value) {
+    let text = |x: &Value| x.as_str().unwrap_or("").to_string();
+    println!("\n{}", text(&v["headline"]));
+    print_plan(&v["plan"]);
+    println!("  {}", text(&v["evidence_text"]));
+    if v["strategy"].is_object() {
+        println!(
+            "  Strategy: {}. {} {}",
+            text(&v["strategy"]["label"]),
+            text(&v["strategy"]["summary"]),
+            text(&v["strategy"]["why_better"])
+        );
+        println!("  {}", text(&v["edge_text"]));
+    }
+    for n in v["notes"].as_array().into_iter().flatten() {
+        println!("  ! {}", text(n));
+    }
+    for c in v["checks"].as_array().into_iter().flatten() {
+        match c["status"].as_str() {
+            Some("FAIL") => println!("  x {}", text(&c["message"])),
+            Some("UNKNOWN") => println!("  ? {}", text(&c["message"])),
+            _ => {}
+        }
+    }
+    let r = &v["research"];
+    if r["status"] == "ok" {
+        println!(
+            "  Live research ({}): {}",
+            text(&r["verdict"]),
+            text(&r["summary"])
+        );
+        for x in r["risks"].as_array().into_iter().flatten() {
+            println!("    risk: {}", text(x));
+        }
+        for x in r["citations"].as_array().into_iter().flatten().take(5) {
+            println!("    {}", text(x));
+        }
+    } else {
+        println!("  Live research: {}", text(&r["message"]));
+    }
+    for o in v["second_opinions"].as_array().into_iter().flatten() {
+        let said = if o["status"] == "ok" {
+            &o["summary"]
+        } else {
+            &o["message"]
+        };
+        println!(
+            "  Blind review, {} ({}): {}",
+            text(&o["name"]),
+            o["verdict"].as_str().unwrap_or("no answer"),
+            text(said)
+        );
+    }
+    let s = &v["suggestion"];
+    if s.is_object() {
+        println!("  Suggestion: {}", text(&s["text"]));
+        if s["found"] != true && s["changes"].as_array().is_some_and(|c| !c.is_empty()) {
+            println!("  These changes would fix its structure, but the fixed version did not test well enough either:");
+        }
+        for c in s["changes"].as_array().into_iter().flatten() {
+            println!("    - {}", text(c));
+        }
+        if s["found"] == true {
+            print!("  ");
+            print_plan(&s["plan"]);
+            println!("    {}", text(&s["evidence_text"]));
+        }
+    }
+}
+
+fn cmd_knowledge(rest: &[String]) -> i32 {
+    let flags = match split_flags(rest, &[], &["--json", "--open"]) {
+        Ok((f, w)) if w.is_empty() => f,
+        Ok((_, w)) => {
+            eprintln!("error: unexpected '{}'", w[0]);
+            return 2;
+        }
+        Err(e) => {
+            eprintln!("error: {e}");
+            return 2;
+        }
+    };
+    let cfg = Config::from_env();
+    let map = crate::knowledge::load(&cfg);
+    if flags.contains_key("--json") {
+        println!("{}", serde_json::to_string_pretty(&map).unwrap_or_default());
+    } else {
+        for b in &map.branches {
+            println!("\n{}: {}", b.label, b.summary);
+            for n in map.nodes.iter().filter(|n| n.branch == b.id) {
+                println!("  - {}. {}", n.label, n.claim);
+            }
+        }
+        println!("\nStrategies:");
+        for s in &map.strategies {
+            println!("  - {}. {}", s.label, s.summary);
+        }
+        for w in &map.warnings {
+            eprintln!("warning: {w}");
+        }
+        println!(
+            "\nAdd your own as JSON files in {}",
+            crate::knowledge::knowledge_dir(&cfg).display()
+        );
+    }
+    if flags.contains_key("--open") {
+        match crate::intelligence_html::save_static(&cfg) {
+            Ok(p) => {
+                dashboard::open_url(&format!("file://{}", p.display()));
+            }
+            Err(e) => {
+                eprintln!("error: {e}");
+                return 1;
+            }
+        }
+    }
+    0
 }
 
 fn cmd_summary(rest: &[String]) -> i32 {

@@ -6,7 +6,7 @@ use crate::util::truncate_chars;
 use serde_json::Value;
 use std::collections::HashMap;
 
-const CSS: &str = r#"
+pub(crate) const CSS: &str = r#"
 :root{--bg:#070b14;--panel:#0e1728;--panel2:#121e34;--line:rgba(148,163,184,.16);--text:#e8effc;--muted:#8ea3c2;--green:#34d399;--red:#fb7185;--amber:#fbbf24;--blue:#60a5fa;--violet:#a78bfa}
 *{box-sizing:border-box}
 html{scroll-behavior:smooth}
@@ -254,6 +254,21 @@ summary:hover{color:#fff}
 .rh-tool-list{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
 .rh-result{white-space:pre-wrap;word-break:break-word;max-height:260px;overflow:auto;margin:6px 0 0;font:11px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;background:#060b15;border:1px solid var(--line);border-radius:8px;padding:8px;color:#cfe1ff}
 @media(max-width:720px){.rh-grid{grid-template-columns:1fr}}
+.mind{margin:8px 0 10px;border:1px solid rgba(129,140,248,.38);border-radius:12px;padding:9px 11px;background:linear-gradient(180deg,rgba(30,41,80,.55),rgba(11,17,32,.5));font-size:11.5px;line-height:1.5;color:#cbd7ec}
+.mind-go{border-color:rgba(52,211,153,.45)}
+.mind-warn{border-color:rgba(251,191,36,.4)}
+.mind-fail{border-color:rgba(248,113,113,.5)}
+.mind-head{display:flex;gap:7px;align-items:center;flex-wrap:wrap;margin-bottom:3px}
+.mind-badge{font-size:10px;font-weight:850;letter-spacing:.06em;text-transform:uppercase;border-radius:999px;padding:2px 8px;border:1px solid var(--line);background:rgba(7,11,20,.45)}
+.mind-go .mind-badge{color:var(--green);border-color:rgba(52,211,153,.45)}
+.mind-warn .mind-badge{color:var(--amber);border-color:rgba(251,191,36,.45)}
+.mind-fail .mind-badge{color:var(--red);border-color:rgba(248,113,113,.5)}
+.mind-score{font-size:10px;color:var(--muted);font-variant-numeric:tabular-nums}
+.mind p{margin:3px 0}
+.mind small{color:var(--muted);font-size:10.5px}
+.mind ul{margin:4px 0 0;padding-left:16px}
+.mind li{margin-bottom:2px}
+.mind .muted{color:var(--muted)}
 @media print{.ai-panel{border-color:#bbb;background:#fff}.ai-model{background:#fff;border-color:#bbb;color:#111}.ai-row p,.ai-model p{color:#222}}
 @media print{body{background:#fff;color:#111}.wrap{max-width:none;padding:0}.hero,.col,.play,.banner,.action,.lvl,.live{border-color:#bbb;background:#fff;color:#111;box-shadow:none}.lede,.thesis,.dbody,.facts,.chip,.colhead p,.lvl small,.lvl span,.facts span,.hint,.checks{color:#333}.gradeletter{color:#000}.hero-actions,.checks,.copy,.hint button{display:none}h1 span,.regime b{color:#111;-webkit-text-fill-color:#111}details{color:#111}.board{grid-template-columns:1fr}.timeline{grid-template-columns:1fr 1fr 1fr}}
 "#;
@@ -408,6 +423,101 @@ fn render_ai_block(research_for: Option<&Vec<Value>>, consensus: Option<&Value>)
     h
 }
 
+fn render_mind_block(play: &Value) -> String {
+    let m = &play["mind"];
+    if !m.is_object() {
+        return String::new();
+    }
+    let verdict = s(m, &["verdict"]);
+    let tone = match verdict {
+        "GO" => "go",
+        "NO_GO" => "fail",
+        _ => "warn",
+    };
+    let headline = s(m, &["headline"]);
+    let evidence = s(m, &["evidence_text"]);
+    let score = m["score"].as_f64();
+    let mut h = String::from("<div class=\"mind mind-");
+    h.push_str(tone);
+    h.push_str("\"><div class=\"mind-head\"><span class=\"mind-badge\">🧠 Trade Intelligence · ");
+    h.push_str(&esc(verdict));
+    h.push_str("</span>");
+    if let Some(sc) = score {
+        h.push_str(&format!(
+            "<span class=\"mind-score\">score {sc:.0}/100</span>"
+        ));
+    }
+    h.push_str("<span class=\"mind-score\">rules + own history + AI second opinions</span></div>");
+    if !headline.is_empty() {
+        h.push_str(&format!("<p><b>{}</b></p>", esc(headline)));
+    }
+    if !evidence.is_empty() {
+        h.push_str(&format!("<p>{}</p>", esc(evidence)));
+    }
+    let failed: Vec<String> = m["checks"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|c| c["status"] == "FAIL" || (c["status"] == "UNKNOWN" && c["required"] == true))
+        .filter_map(|c| c["message"].as_str().map(|x| x.to_string()))
+        .take(4)
+        .collect();
+    if !failed.is_empty() {
+        h.push_str("<ul>");
+        for item in failed {
+            h.push_str(&format!("<li>{}</li>", esc(&item)));
+        }
+        h.push_str("</ul>");
+    }
+    let r = &m["research"];
+    if r["status"] == "ok" {
+        let rv = s(r, &["verdict"]);
+        let summary = s(r, &["summary"]);
+        if !summary.is_empty() {
+            h.push_str(&format!(
+                "<p class=\"muted\">Live news ({rv}): {}</p>",
+                esc(summary)
+            ));
+        }
+    }
+    let panel = m["second_opinions"].as_array().cloned().unwrap_or_default();
+    if !panel.is_empty() {
+        let items: Vec<String> = panel
+            .iter()
+            .filter(|p| p["status"] == "ok")
+            .map(|p| format!("{} {}", s(p, &["name"]), s(p, &["verdict"])))
+            .collect();
+        if !items.is_empty() {
+            h.push_str(&format!(
+                "<p class=\"muted\">Blind reviewers: {}</p>",
+                esc(&items.join(" · "))
+            ));
+        }
+    }
+    let fit = &play["account_fit"];
+    if fit.is_object() {
+        let shares = fit["suggested_shares"].as_f64();
+        let gain = fit["gain_at_target"].as_f64();
+        let per_unit = fit["dollar_gain_per_1usd_move"].as_f64();
+        if let (Some(sh), Some(g)) = (shares, gain) {
+            let note = format!(
+                "Account fit (${:.0}): about {:.0} shares fit this plan; a $1 move ≈ ${:.2}, target gain ≈ ${:.2}.",
+                fit["account_size"].as_f64().unwrap_or(0.0),
+                sh,
+                per_unit.unwrap_or(sh),
+                g
+            );
+            h.push_str(&format!("<p class=\"muted\">{}</p>", esc(&note)));
+        }
+        let vnote = s(fit, &["volume_note"]);
+        if !vnote.is_empty() {
+            h.push_str(&format!("<p class=\"muted\">{}</p>", esc(vnote)));
+        }
+    }
+    h.push_str("</div>");
+    h
+}
+
 fn render_card(
     play: &Value,
     live: Option<&Value>,
@@ -543,6 +653,9 @@ fn render_card(
 
     // Thesis
     h.push_str(&format!("<p class=\"thesis\">{}</p>", esc(thesis)));
+
+    // Trade Intelligence verdict + account-fit / volume view (when present)
+    h.push_str(&render_mind_block(play));
 
     // Levels
     h.push_str("<div class=\"levels\">");
@@ -747,16 +860,18 @@ pub fn dashboard_links() -> HashMap<String, String> {
     m.insert("seven_plays".into(), "/".into());
     m.insert("daily_mover".into(), "/daily-mover".into());
     m.insert("ride_sell".into(), "/ride-sell".into());
+    m.insert("orchestrator".into(), "/intelligence".into());
     m.insert("summary".into(), "/summary".into());
     m.insert("robinhood".into(), "/robinhood".into());
     m
 }
 
-fn nav_html(active: &str, links: &HashMap<String, String>) -> String {
+pub(crate) fn nav_html(active: &str, links: &HashMap<String, String>) -> String {
     let items = [
         ("seven_plays", "7 Plays"),
         ("daily_mover", "Daily Mover"),
         ("ride_sell", "Ride & Sell"),
+        ("orchestrator", "Trade Intelligence"),
         ("summary", "Strategy Summary"),
         ("robinhood", "Robinhood"),
     ];

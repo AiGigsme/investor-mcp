@@ -1,5 +1,56 @@
 # Changelog
 
+## 0.8.0 — 2026-12-28
+
+**Trade Intelligence** (`/intelligence`): a sourced trading knowledge map that checks your
+trades and finds new ones.
+
+- `investor-mcp check "buy 50 AAPL at 190, sell at 192.50, stop 188.75"` (MCP `trade_check`)
+  answers GO, ADJUST or NO_GO with reasons, and suggests a better-tested version if one exists.
+- `investor-mcp ideas --min 1 --max 3` (MCP `trade_ideas`) scans for live setups that fit a
+  dollar move. It returns nothing when nothing qualifies. Ideas enter the shadow ledger.
+- `investor-mcp knowledge` (MCP `trading_knowledge`) shows the map. Add or override nodes and
+  strategies with JSON files in `~/.investor-mcp/knowledge/`.
+- Plans are replayed on the stock's own daily bars, with ambiguous days counted as losses.
+- Ideas scan about 190 stocks across sectors and skip share prices that do not fit the account.
+- Muse and Grok review the numbers blind (no ticker) when their keys are saved.
+- Exit dates skip exchange holidays (Trade Intelligence only).
+
+**Perplexity moved to the Agent API** (`/v1/agent`). Perplexity ended Sonar Chat Completions
+support on 2026-09-27. The model setting is now an effort level (default `fast`); saved
+`sonar*` values are mapped automatically.
+
+**Wired into the slates (not just a review page):** every 7 Plays, Daily Mover and
+Ride & Sell candidate is now automatically run through Trade Intelligence — knowledge
+map rules, own-history replay, and (when keys are set) Perplexity live news plus blind
+Muse/Grok second opinions — before it is shown. `NO_GO` candidates are dropped and
+replaced from the next-best affordable candidates; every surviving play carries a
+`mind` block (verdict, score, evidence, failed checks, live research, blind views)
+rendered on its card. Switches: `INVESTOR_TRADE_MIND=off`,
+`INVESTOR_TRADE_MIND_AI=0`.
+
+**7 Plays widened + volume concept:** 7 Plays now scans the ~190-stock sector-spread
+`SWING_UNIVERSE` plus liquid ETFs and live movers/trending (up to ~260 names), not just
+famous mega-caps. Account size is auto-read (read-only) from the signed-in agentic
+Robinhood MCP account (else the $10,000 example; `INVESTOR_ACCOUNT_SIZE` override).
+Stocks priced above `account × 25% ÷ 5 shares` are skipped when enough affordable plays
+exist, affordable names get a ranking bonus, and every play carries `account_fit` with
+suggested whole shares, target gain, stop loss and gain per $1 move — because 100
+shares × a $1–3 move matters far more than 1 share of an $800 stock × the same move.
+Daily Mover and Ride & Sell also get account-aware sizing, the volume bonus, the
+automatic mind review and the `mind`/`account_fit` blocks. `ideas`/`trade_ideas` default
+to the connected MCP account size when no account is supplied.
+
+**Fixes**: Daily Mover cut its list at 52 names, so live movers and trending stocks were never
+scanned (now 100); the dashboard no longer dies if its launcher stops reading output after the URL; the
+Robinhood sign-in callback reads the full request before replying, which avoids a browser
+"connection reset" page after a successful sign-in.
+
+- Tests: 112 unit + 31 integration (143 total). New `tests/intelligence_e2e.rs`
+  covers Trade Intelligence (check, ideas, vetoes, blind panel, dashboard) plus the
+  automatic mind on every slate, NO_GO replacement, wide 7 Plays universe, small-account
+  price cap, volume/share-count `account_fit`, AI review wiring and the off switches.
+
 ## 0.7.0 — 2026-12-28
 
 **Robinhood investing screen** (`/robinhood`) + `GET /api/robinhood/overview`: connected

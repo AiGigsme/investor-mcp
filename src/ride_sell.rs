@@ -215,6 +215,7 @@ fn analyze_candidate(
     bars: &[Bar],
     earnings: EarningsEvent,
     session_date: &str,
+    account_size: f64,
 ) -> Option<RideCandidate> {
     let price = f(analysis, &["price"]);
     let edge = f(analysis, &["edge_score"]);
@@ -283,6 +284,10 @@ fn analyze_candidate(
         0.0
     };
     let volume_bonus = if vol_ratio >= 1.2 { 4.0 } else { 0.0 };
+    // Volume concept: lower-priced shares let a small account hold more
+    // shares, so each $1-3 move on the pre-earnings drift matters more.
+    let shares_in_cap = (account_size * 0.25 / price.max(0.01)).floor().max(0.0);
+    let share_bonus = (shares_in_cap.ln_1p() * 1.5).clamp(0.0, 6.0);
     let conviction = clamp(
         0.40 * edge
             + 0.20 * trend
@@ -290,6 +295,7 @@ fn analyze_candidate(
             + 0.15 * mom_score
             + 0.10 * clamp(avg_dv / 100_000_000.0 * 100.0, 0.0, 100.0)
             + volume_bonus
+            + share_bonus
             - ext_penalty,
         0.0,
         99.0,
@@ -333,6 +339,7 @@ pub fn generate_ride_sell(
     now: f64,
 ) -> Result<Value, String> {
     let generated_at = format_iso(now);
+    let (account_size, account_source) = crate::orchestrator::account_context(cfg, http);
     let (universe, mut warnings) = build_universe(cfg, http);
     // 1) Earnings lookup per symbol (parallel, cached).
     let earnings_res: Vec<(String, Result<Vec<EarningsEvent>, String>)> =
@@ -374,6 +381,9 @@ pub fn generate_ride_sell(
         ));
     }
     let mut plays_out: Vec<Value> = Vec::new();
+    let mut rejected: Vec<Value> = Vec::new();
+    let mind_on = crate::orchestrator::mind_enabled();
+    let mind_ai = mind_on && crate::orchestrator::mind_ai_enabled();
     let mut errors: Vec<Value> = Vec::new();
     let mut qualified = 0usize;
     let mut with_quotes = 0usize;
@@ -402,8 +412,15 @@ pub fn generate_ride_sell(
                         return Err("empty earnings date".into());
                     }
                     let _ = exit_by;
-                    analyze_candidate(sym, &analysis, &bars, ev.clone(), session_date)
-                        .ok_or_else(|| "did not meet run-up criteria".to_string())
+                    analyze_candidate(
+                        sym,
+                        &analysis,
+                        &bars,
+                        ev.clone(),
+                        session_date,
+                        account_size,
+                    )
+                    .ok_or_else(|| "did not meet run-up criteria".to_string())
                 })();
                 (sym.clone(), res)
             });
@@ -450,22 +467,98 @@ pub fn generate_ride_sell(
             (sym.clone(), playbook::enrich_symbol(cfg, http, sym, now))
         });
         let emap: HashMap<String, (Value, Value)> = enriched.into_iter().collect();
-        for (i, (c, slot)) in with_slots.iter().enumerate() {
-            let (sent, cat) = emap.get(&c.symbol).cloned().unwrap_or_else(|| {
-                (
-                    json!({"error": "enrichment missing"}),
-                    json!({"error": "enrichment missing"}),
-                )
+        if mind_on {
+            let drafts: Vec<Value> = with_slots
+                .iter()
+                .enumerate()
+                .map(|(i, (c, slot))| {
+                    let (sent, cat) = emap.get(&c.symbol).cloned().unwrap_or_else(|| {
+                        (
+                            json!({"error": "enrichment missing"}),
+                            json!({"error": "enrichment missing"}),
+                        )
+                    });
+                    build_ride_play(
+                        session_date,
+                        i + 1,
+                        *slot,
+                        c,
+                        &sent,
+                        &cat,
+                        &generated_at,
+                        account_size,
+                        account_source,
+                    )
+                })
+                .collect();
+            let reviewed = playbook::parallel_map(&drafts, 4, |play| {
+                match crate::orchestrator::review_play(
+                    cfg,
+                    http,
+                    session_date,
+                    play,
+                    Some(account_size),
+                    1.0,
+                    mind_ai,
+                    now,
+                ) {
+                    Ok(r) => r,
+                    Err(e) => json!({
+                        "verdict": "ADJUST", "score": null,
+                        "headline": format!("Trade Intelligence could not check this play: {e}"),
+                        "evidence": null, "evidence_text": "", "checks": [], "notes": [],
+                        "suggestion": {"found": false, "text": "Check unavailable; play kept with caution."},
+                        "research": {"status": "error", "message": e},
+                        "second_opinions": [], "earnings": null,
+                        "checked_at_et": format_eastern(now)
+                    }),
+                }
             });
-            plays_out.push(build_ride_play(
-                session_date,
-                i + 1,
-                *slot,
-                c,
-                &sent,
-                &cat,
-                &generated_at,
-            ));
+            for ((c, _slot), mut play, r) in with_slots
+                .iter()
+                .zip(drafts)
+                .zip(reviewed)
+                .map(|((a, b), c)| (a, b, c))
+            {
+                let keep = crate::orchestrator::attach_review(
+                    &mut play,
+                    &r,
+                    Some(account_size),
+                    1.0,
+                    account_source,
+                );
+                if keep {
+                    plays_out.push(play);
+                } else {
+                    rejected.push(json!({"symbol": c.symbol, "headline": r["headline"]}));
+                }
+            }
+            for (i, p) in plays_out.iter_mut().enumerate() {
+                if let Some(o) = p.as_object_mut() {
+                    o.insert("rank".into(), json!(i + 1));
+                    o.insert("id".into(), json!(format!("{}-{:02}", session_date, i + 1)));
+                }
+            }
+        } else {
+            for (i, (c, slot)) in with_slots.iter().enumerate() {
+                let (sent, cat) = emap.get(&c.symbol).cloned().unwrap_or_else(|| {
+                    (
+                        json!({"error": "enrichment missing"}),
+                        json!({"error": "enrichment missing"}),
+                    )
+                });
+                plays_out.push(build_ride_play(
+                    session_date,
+                    i + 1,
+                    *slot,
+                    c,
+                    &sent,
+                    &cat,
+                    &generated_at,
+                    account_size,
+                    account_source,
+                ));
+            }
         }
     }
     let weekday = parse_date(session_date)
@@ -500,6 +593,12 @@ pub fn generate_ride_sell(
             "with_quotes": with_quotes,
             "qualified": qualified,
             "selected": plays_out.len(),
+            "account": {
+                "size": round_to(account_size, 2),
+                "source": account_source,
+                "max_share_price": round_to(crate::orchestrator::max_share_price(account_size), 2),
+                "volume_concept": "Affordable shares let a small account hold more shares so each $1-3 move matters."
+            },
             "criteria": {
                 "days_to_earnings_min": MIN_DAYS_TO_EARNINGS,
                 "days_to_earnings_max": MAX_DAYS_TO_EARNINGS,
@@ -512,6 +611,12 @@ pub fn generate_ride_sell(
             "errors": errors,
             "warnings": warnings,
         },
+        "mind": {
+            "enabled": mind_on,
+            "ai_review": mind_ai,
+            "source": "Trade Intelligence (knowledge map + historical replay + blind AI second opinions)",
+            "rejected": rejected,
+        },
         "plays": plays_out,
         "disclaimer": "Research plans only — not investment advice. Ride & Sell uses public earnings dates (which can be estimated or moved) and transparent technical heuristics; the plan sells before the earnings release, but prices can still gap through stops and shadow performance is hypothetical. No real orders are placed by investor-mcp.",
         "source": "Robinhood public quotes, daily historicals & earnings metadata, StockTwits public stream, Google News RSS",
@@ -519,6 +624,7 @@ pub fn generate_ride_sell(
     }))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_ride_play(
     session_date: &str,
     rank: usize,
@@ -527,6 +633,8 @@ fn build_ride_play(
     sentiment: &Value,
     catalysts: &Value,
     generated_at: &str,
+    account_size: f64,
+    account_source: &str,
 ) -> Value {
     let a = &c.analysis;
     let price = f(a, &["price"]).max(0.01);
@@ -581,7 +689,8 @@ fn build_ride_play(
         c.earnings.date,
         if c.earnings.verified { "verified" } else { "estimated" }
     );
-    let sizing_risk = 100.0;
+    let risk_pct = 1.0;
+    let sizing_risk = clean(account_size * risk_pct / 100.0);
     let shares = clean(sizing_risk / risk);
     let position_value = shares * reference;
     let horizon_days = days_between(session_date, &c.exit_by).unwrap_or(1).max(1);
@@ -623,9 +732,15 @@ fn build_ride_play(
             "do": "A post-earnings gap is outside this strategy: no averaging down. Re-enter only on a fresh setup after the event."
         }
     ]);
+    let paper_notional = clean((account_size * 0.25).clamp(1.0, 1000.0));
     let paper_hint = format!(
-        "investor-mcp call paper_buy '{{\"symbol\":\"{}\",\"notional\":1000,\"note\":\"ride-sell {} #{} {} earnings {}\"}}'",
-        c.symbol, session_date, rank, c.symbol, c.earnings.date
+        "investor-mcp call paper_buy '{{\"symbol\":\"{}\",\"notional\":{},\"note\":\"ride-sell {} #{} {} earnings {}\"}}'",
+        c.symbol,
+        round_to(paper_notional, 0),
+        session_date,
+        rank,
+        c.symbol,
+        c.earnings.date
     );
     json!({
         "id": format!("{}-{:02}", session_date, rank),
@@ -660,14 +775,16 @@ fn build_ride_play(
         "reward_risk_t2": round_to((t2 - reference) / risk, 2),
         "risk_per_share": round_to(risk, 4),
         "sizing_example": {
-            "account_size": 10_000.0,
-            "risk_pct": 1.0,
-            "risk_dollars": sizing_risk,
+            "account_size": round_to(account_size, 2),
+            "account_source": account_source,
+            "risk_pct": risk_pct,
+            "risk_dollars": round_to(sizing_risk, 2),
             "shares": round_to(shares, 2),
             "position_value": round_to(position_value, 2),
-            "position_pct_of_account": round_to(position_value / 100.0, 1),
-            "note": "Example only: risk 1% of a $10,000 account if the stop is hit; fractional shares assumed.",
+            "position_pct_of_account": round_to(position_value / account_size.max(1.0) * 100.0, 1),
+            "note": format!("Example only: risk 1% of a ${:.0} account if the stop is hit; fractional shares assumed for the example.", account_size),
         },
+        "account_fit": crate::orchestrator::account_fit(account_size, risk_pct, reference, stop, t1),
         "entry_expires": format!("End of the {} window ({} ET) on {}", slot.label(), slot.end_hm(), session_date),
         "horizon_days": horizon_days,
         "exit_by": c.exit_by,
@@ -797,7 +914,7 @@ mod tests {
             quarter: json!(4),
             year: json!(2026),
         };
-        let cand = analyze_candidate("TEST", &analysis, &bars, ev.clone(), "2026-12-28");
+        let cand = analyze_candidate("TEST", &analysis, &bars, ev.clone(), "2026-12-28", 10_000.0);
         if let Some(c) = cand {
             assert!(c.conviction > 40.0);
             assert_eq!(c.exit_by, "2027-01-06");
@@ -810,11 +927,15 @@ mod tests {
             date: "2026-12-29".into(),
             ..ev.clone()
         };
-        assert!(analyze_candidate("TEST", &analysis, &bars, ev_soon, "2026-12-28").is_none());
+        assert!(
+            analyze_candidate("TEST", &analysis, &bars, ev_soon, "2026-12-28", 10_000.0).is_none()
+        );
         let ev_far = EarningsEvent {
             date: "2027-01-27".into(),
             ..ev
         };
-        assert!(analyze_candidate("TEST", &analysis, &bars, ev_far, "2026-12-28").is_none());
+        assert!(
+            analyze_candidate("TEST", &analysis, &bars, ev_far, "2026-12-28", 10_000.0).is_none()
+        );
     }
 }

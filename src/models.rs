@@ -4,12 +4,12 @@
 //! owner-only `$INVESTOR_MCP_HOME/secrets.json` written by
 //! `investor-mcp models set-key <provider>`. Keys are never printed, logged or
 //! returned through MCP. All three providers use OpenAI-compatible
-//! `/chat/completions` endpoints.
+//! `/chat/completions` endpoints; Perplexity uses its Agent API (`/v1/agent`).
 
 use crate::config::Config;
 use crate::http::HttpClient;
 use crate::util::{truncate_chars, write_private_atomic};
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashSet};
 use std::env;
 use std::fs;
@@ -51,13 +51,13 @@ pub const PROVIDERS: &[ProviderSpec] = &[
     },
     ProviderSpec {
         id: "perplexity",
-        name: "Perplexity (Sonar)",
+        name: "Perplexity",
         base_url: "https://api.perplexity.ai",
         key_envs: &["PERPLEXITY_API_KEY"],
         base_env: "INVESTOR_PERPLEXITY_BASE",
         model_env: "INVESTOR_PERPLEXITY_MODEL",
-        default_model: "sonar-pro",
-        web: "Built-in live web search with citations",
+        default_model: "fast",
+        web: "Live web search with citations (Perplexity Agent API). Model setting is an effort level: fast, low, medium, high, xhigh, ultra",
     },
 ];
 
@@ -290,7 +290,7 @@ pub fn validate_key_for_provider(spec: &ProviderSpec, raw_key: &str) -> Result<S
     }
     if spec.id != "perplexity" && lower.starts_with("pplx-") {
         return Err(format!(
-            "That key starts with `pplx-`, so it looks like a Perplexity (Sonar) key — not a {} key. Save it under Perplexity instead: investor-mcp models set-key perplexity (or click Save key in the Perplexity (Sonar) row).",
+            "That key starts with `pplx-`, so it looks like a Perplexity key — not a {} key. Save it under Perplexity instead: investor-mcp models set-key perplexity (or click Save key in the Perplexity row).",
             spec.name
         ));
     }
@@ -471,6 +471,82 @@ pub fn extract_citations(resp: &Value) -> Vec<String> {
     out
 }
 
+/// Perplexity retired Sonar Chat Completions on 2026-09-27 in favour of the
+/// Agent API, which takes an effort level instead of a Sonar model name. Saved
+/// `sonar*` settings keep working through Perplexity's suggested mapping.
+fn agent_effort(model: &str) -> Option<&str> {
+    match model {
+        "sonar" | "sonar-pro" => Some("fast"),
+        "sonar-reasoning" | "sonar-reasoning-pro" => Some("low"),
+        "sonar-deep-research" => Some("high"),
+        "fast" | "low" | "medium" | "high" | "xhigh" | "ultra" => Some(model),
+        _ => None,
+    }
+}
+
+fn agent_payload(model: &str, messages: &[ChatMessage], recency: Option<&str>) -> Value {
+    let join = |system: bool| {
+        messages
+            .iter()
+            .filter(|m| (m.role == "system") == system)
+            .map(|m| m.content.as_str())
+            .collect::<Vec<_>>()
+            .join("\n\n")
+    };
+    let mut tool = json!({"type": "web_search"});
+    if let Some(r) = recency {
+        tool["filters"] = json!({"search_recency_filter": r});
+    }
+    let mut payload = json!({"input": join(false), "tools": [tool]});
+    let instructions = join(true);
+    if !instructions.is_empty() {
+        payload["instructions"] = json!(instructions);
+    }
+    match agent_effort(model) {
+        Some(effort) => payload["effort"] = json!(effort),
+        None => payload["model"] = json!(model),
+    }
+    payload
+}
+
+/// Read an Agent API response: answer text, source URLs, status.
+fn parse_agent_response(val: &Value) -> (String, Vec<String>, Option<String>) {
+    let mut text = String::new();
+    let mut urls: Vec<String> = Vec::new();
+    let mut push = |v: &Value| {
+        if let Some(u) = v["url"].as_str().filter(|u| !u.trim().is_empty()) {
+            if !urls.iter().any(|x| x == u) {
+                urls.push(u.to_string());
+            }
+        }
+    };
+    for item in val["output"].as_array().into_iter().flatten() {
+        match item["type"].as_str() {
+            Some("search_results") => {
+                item["results"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .for_each(&mut push);
+            }
+            Some("message") => {
+                for part in item["content"].as_array().into_iter().flatten() {
+                    if part["type"] == "output_text" {
+                        text.push_str(part["text"].as_str().unwrap_or(""));
+                        part["annotations"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .for_each(&mut push);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    (text, urls, val["status"].as_str().map(|s| s.to_string()))
+}
+
 /// Send a chat completion to one provider. Perplexity searches the web by
 /// design and returns citations; xAI and Muse use model knowledge only.
 pub fn chat(
@@ -479,29 +555,49 @@ pub fn chat(
     messages: &[ChatMessage],
     web: bool,
 ) -> Result<ChatOutput, String> {
+    chat_recent(cfg, provider, messages, web, None)
+}
+
+/// Like [`chat`], limiting Perplexity's sources to a recent period
+/// (`day`, `week`, `month`, `year`). Other providers ignore `recency`.
+pub fn chat_recent(
+    cfg: &Config,
+    provider: &str,
+    messages: &[ChatMessage],
+    web: bool,
+    recency: Option<&str>,
+) -> Result<ChatOutput, String> {
     let spec = resolve_spec(provider)?;
     let (key, key_source) = resolve_key(cfg, spec).ok_or_else(|| missing_key_message(spec))?;
     let (model, _) = effective_model(cfg, spec);
     let (base, _) = effective_base(cfg, spec);
-    let url = format!("{}/chat/completions", base.trim_end_matches('/'));
+    let agent_api = spec.id == "perplexity";
+    let base = base.trim_end_matches('/');
+    let url = if agent_api {
+        format!("{}/v1/agent", base.trim_end_matches("/v1"))
+    } else {
+        format!("{base}/chat/completions")
+    };
     let http = HttpClient::new(cfg.llm_timeout_secs);
-    let mut payload = Map::new();
-    payload.insert("model".into(), json!(model));
-    payload.insert(
-        "messages".into(),
-        json!(messages
-            .iter()
-            .map(|m| json!({"role": m.role, "content": m.content}))
-            .collect::<Vec<_>>()),
-    );
-    payload.insert("stream".into(), json!(false));
+    let payload = if agent_api {
+        agent_payload(&model, messages, recency)
+    } else {
+        json!({
+            "model": model,
+            "messages": messages
+                .iter()
+                .map(|m| json!({"role": m.role, "content": m.content}))
+                .collect::<Vec<_>>(),
+            "stream": false,
+        })
+    };
     // Note: xAI's legacy chat-completions Live Search (`search_parameters`) is
     // deprecated (HTTP 410), so web is not sent for xAI; Perplexity performs
     // live web search by design and returns citations.
     let _ = web;
     let started = Instant::now();
     let resp = http
-        .post_json_bearer(&url, &key, &Value::Object(payload).to_string())
+        .post_json_bearer(&url, &key, &payload.to_string())
         .map_err(|e| format!("{} request failed: {}", spec.name, redact(&e, &key)))?;
     let latency_ms = started.elapsed().as_millis() as u64;
     if !(200..300).contains(&resp.status) {
@@ -532,6 +628,26 @@ pub fn chat(
             spec.name,
             redact(&snippet(&err.to_string(), 320), &key)
         ));
+    }
+    if agent_api {
+        let (content, citations, status) = parse_agent_response(&val);
+        if content.trim().is_empty() {
+            return Err(format!(
+                "{} returned an empty message (status: {})",
+                spec.name,
+                status.as_deref().unwrap_or("unknown")
+            ));
+        }
+        return Ok(ChatOutput {
+            provider_id: spec.id.to_string(),
+            provider_name: spec.name.to_string(),
+            model,
+            content,
+            citations,
+            usage: val.get("usage").cloned().unwrap_or(Value::Null),
+            finish_reason: status,
+            latency_ms,
+        });
     }
     let choice = val
         .get("choices")
@@ -637,6 +753,35 @@ pub fn select_providers(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn perplexity_agent_payload_maps_old_sonar_settings() {
+        let msgs = [ChatMessage::system("sys"), ChatMessage::user("hi")];
+        let p = agent_payload("sonar-pro", &msgs, Some("week"));
+        assert_eq!(p["effort"], "fast");
+        assert!(p.get("model").is_none() && p.get("messages").is_none());
+        assert_eq!(p["instructions"], "sys");
+        assert_eq!(p["input"], "hi");
+        assert_eq!(p["tools"][0]["filters"]["search_recency_filter"], "week");
+        let p = agent_payload("vendor/some-model", &msgs, None);
+        assert_eq!(p["model"], "vendor/some-model");
+        assert!(p.get("effort").is_none());
+        assert_eq!(p["tools"], json!([{"type": "web_search"}]));
+    }
+
+    #[test]
+    fn perplexity_agent_response_yields_text_and_unique_sources() {
+        let v = json!({"status": "completed", "output": [
+            {"type": "search_results", "results": [{"id": 1, "url": "https://a"}, {"id": 2, "url": "https://b"}]},
+            {"type": "message", "content": [
+                {"type": "output_text", "text": "Hello ", "annotations": [{"url": "https://a"}]},
+                {"type": "output_text", "text": "there"}]}
+        ]});
+        let (text, urls, status) = parse_agent_response(&v);
+        assert_eq!(text, "Hello there");
+        assert_eq!(urls, vec!["https://a", "https://b"]);
+        assert_eq!(status.as_deref(), Some("completed"));
+    }
     use tempfile::tempdir;
 
     fn test_cfg(home: &Path) -> Config {

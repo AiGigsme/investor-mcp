@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 
 pub const PLAYBOOK_VERSION: u32 = 1;
 pub const MAX_HOLD_DAYS: i64 = 7;
-const MAX_UNIVERSE: usize = 40;
+const MAX_UNIVERSE: usize = 260;
 #[cfg(test)]
 const CONVICTION_STYLES: &[&str] = &[
     "BREAKOUT",
@@ -1017,6 +1017,8 @@ fn build_play(
     sentiment: &Value,
     catalysts: &Value,
     generated_at: &str,
+    account_size: f64,
+    account_source: &str,
 ) -> Value {
     let a = &c.analysis;
     let price = n(a, &["price"]);
@@ -1052,7 +1054,8 @@ fn build_play(
     let rule = rule_short(&entry_type, low, high, trigger);
     let (entry_rules, confirmation, invalidation, risk_notes) =
         style_copy(c.style, slot, low, high, trigger, stop, reference, sma20);
-    let sizing_risk = 100.0;
+    let risk_pct = 1.0;
+    let sizing_risk = clean(account_size * risk_pct / 100.0);
     let shares = clean(sizing_risk / risk_actual);
     let position_value = shares * reference;
     let entry_order_label = match entry_type.as_str() {
@@ -1060,9 +1063,14 @@ fn build_play(
         "LIMIT_SUPPORT" => "Buy-limit after stabilization",
         _ => "Buy-limit",
     };
+    let paper_notional = clean((account_size * 0.25).clamp(1.0, 1000.0));
     let paper_hint = format!(
-        "investor-mcp call paper_buy '{{\"symbol\":\"{}\",\"notional\":1000,\"note\":\"7-plays {} #{} {}\"}}'",
-        c.symbol, session_date, rank, c.style
+        "investor-mcp call paper_buy '{{\"symbol\":\"{}\",\"notional\":{},\"note\":\"7-plays {} #{} {}\"}}'",
+        c.symbol,
+        round_to(paper_notional, 0),
+        session_date,
+        rank,
+        c.style
     );
     let snapshot_price = price;
     let snap_change = n(a, &["daily_change_pct"]);
@@ -1102,14 +1110,16 @@ fn build_play(
         "reward_risk_t2": round_to(rr2, 2),
         "risk_per_share": round_to(risk_actual, 4),
         "sizing_example": {
-            "account_size": 10_000.0,
-            "risk_pct": 1.0,
-            "risk_dollars": sizing_risk,
+            "account_size": round_to(account_size, 2),
+            "account_source": account_source,
+            "risk_pct": risk_pct,
+            "risk_dollars": round_to(sizing_risk, 2),
             "shares": round_to(shares, 2),
             "position_value": round_to(position_value, 2),
-            "position_pct_of_account": round_to(position_value / 100.0, 1),
-            "note": "Example only: risk 1% of a $10,000 account if the stop is hit; fractional shares assumed.",
+            "position_pct_of_account": round_to(position_value / account_size.max(1.0) * 100.0, 1),
+            "note": format!("Example only: risk 1% of a ${:.0} account if the stop is hit; fractional shares assumed for the example.", account_size),
         },
+        "account_fit": crate::orchestrator::account_fit(account_size, risk_pct, reference, stop, t1),
         "entry_expires": format!("End of the {} window ({} ET) on {}", slot.label(), slot.end_hm(), session_date),
         "horizon_days": MAX_HOLD_DAYS,
         "exit_by": exit_by,
@@ -1150,7 +1160,19 @@ fn build_play(
 // ---------- generation ----------
 
 fn build_universe(cfg: &Config, http: &HttpClient) -> (Vec<String>, Vec<String>) {
-    let mut syms: Vec<String> = CORE_UNIVERSE.iter().map(|s| s.to_string()).collect();
+    // Wide sector spread: liquid ETFs + the existing core + Trade
+    // Intelligence's ~190-stock swing universe, then live movers/trending.
+    let mut syms: Vec<String> = Vec::new();
+    for s in ETF_UNIVERSE
+        .iter()
+        .chain(INVERSE_ETFS.iter())
+        .chain(CORE_UNIVERSE.iter())
+        .chain(crate::orchestrator::SWING_UNIVERSE.iter())
+    {
+        if let Ok(norm) = normalize_symbol(s) {
+            syms.push(norm);
+        }
+    }
     let mut warnings: Vec<String> = Vec::new();
     for dir in ["up", "down"] {
         match robinhood::movers(http, &cfg.robinhood_base, dir, 6) {
@@ -1223,6 +1245,8 @@ pub fn generate_playbook(
     now: f64,
 ) -> Result<Value, String> {
     let generated_at = format_iso(now);
+    let (account_size, account_source) = crate::orchestrator::account_context(cfg, http);
+    let max_price = crate::orchestrator::max_share_price(account_size);
     let (universe, mut warnings) = build_universe(cfg, http);
     let (quotes, missing) = quotes_chunked(http, &cfg.robinhood_base, &universe)
         .map_err(|e| format!("could not fetch Robinhood quotes for the 7 Plays universe: {e}"))?;
@@ -1235,7 +1259,7 @@ pub fn generate_playbook(
         .filter_map(|s| qmap.get(s).map(|q| (s.clone(), q.clone())))
         .collect();
 
-    let results: Vec<(String, Result<Value, String>)> = parallel_map(&items, 4, |(sym, q)| {
+    let results: Vec<(String, Result<Value, String>)> = parallel_map(&items, 6, |(sym, q)| {
         let res = match robinhood::history(http, &cfg.robinhood_base, sym, "day", "year") {
             Ok(bars) => build_stock_analysis(sym, q, &bars, None, &generated_at),
             Err(e) => Err(e),
@@ -1266,20 +1290,35 @@ pub fn generate_playbook(
     let regime = determine_regime(spy.as_ref());
     let regime_label = s(&regime, &["label"]).to_string();
 
-    // Classify every analyzed symbol into its best setup (if any).
+    // Classify every analyzed symbol into its best setup (if any). The
+    // "volume" concept: an affordable share price lets the account hold many
+    // shares, so a $1-3 move is worth real money (100 shares x $1 = $100 vs one
+    // share of an $800 stock x $1 = $1). Affordable names get a ranking bonus.
     let mut pool: Vec<Ranked> = Vec::new();
+    let mut expensive_skipped = 0usize;
     for a in &analyses {
         let sym = s(a, &["symbol"]).to_string();
+        let price = n(a, &["price"]).max(0.01);
         let is_inv = INVERSE_ETFS.contains(&sym.as_str());
         let is_etf = ETF_UNIVERSE.contains(&sym.as_str()) || is_inv;
         if let Some(p) = classify_regular(&sym, a, is_etf, is_inv, &regime_label, spy_rsi) {
+            if price > max_price {
+                expensive_skipped += 1;
+                continue;
+            }
+            let shares_in_cap =
+                (account_size * crate::orchestrator::MAX_POSITION_PCT / 100.0 / price)
+                    .floor()
+                    .max(0.0);
+            let volume_bonus = (shares_in_cap.ln_1p() * 1.5).clamp(0.0, 8.0);
+            let conviction = round_to(clamp(p.conviction + volume_bonus, 0.0, 99.0), 1);
             pool.push(Ranked {
                 symbol: sym,
                 analysis: a.clone(),
                 is_etf,
                 is_inverse: is_inv,
                 style: p.style,
-                conviction: p.conviction,
+                conviction,
                 thesis: p.thesis,
             });
         }
@@ -1336,6 +1375,7 @@ pub fn generate_playbook(
             .iter()
             .filter(|a| !used.contains(s(a, &["symbol"])))
             .filter(|a| !INVERSE_ETFS.contains(&s(a, &["symbol"])))
+            .filter(|a| n(a, &["price"]) <= max_price)
             .collect();
         rest.sort_by(|a, b| {
             n(b, &["edge_score"])
@@ -1371,11 +1411,204 @@ pub fn generate_playbook(
             );
         }
     }
+    // Pass 4: if affordability left fewer than seven, relax the price cap
+    // rather than fail; the slate notes how many expensive names were skipped.
+    if chosen.len() < 7 {
+        let mut rest: Vec<&Value> = analyses
+            .iter()
+            .filter(|a| !used.contains(s(a, &["symbol"])))
+            .filter(|a| !INVERSE_ETFS.contains(&s(a, &["symbol"])))
+            .collect();
+        rest.sort_by(|a, b| {
+            n(b, &["edge_score"])
+                .partial_cmp(&n(a, &["edge_score"]))
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| s(a, &["symbol"]).cmp(s(b, &["symbol"])))
+        });
+        for a in rest {
+            if chosen.len() >= 7 {
+                break;
+            }
+            let sym = s(a, &["symbol"]).to_string();
+            let is_etf = ETF_UNIVERSE.contains(&sym.as_str());
+            let p = classify_fallback(&sym, a);
+            let c = Ranked {
+                symbol: sym,
+                analysis: a.clone(),
+                is_etf,
+                is_inverse: false,
+                style: p.style,
+                conviction: p.conviction,
+                thesis: p.thesis,
+            };
+            try_add_candidate(
+                &c,
+                &mut chosen,
+                &mut used,
+                &mut etf_count,
+                &mut hedge_count,
+                &mut style_counts,
+                false,
+                6,
+            );
+        }
+        if !chosen.is_empty() && expensive_skipped > 0 {
+            warnings.push(format!(
+                "only {} affordable plays fit a ${:.0} account at <= ${:.2}/share; filled the rest from pricier names",
+                chosen.len().saturating_sub(expensive_skipped.min(chosen.len())),
+                account_size,
+                max_price
+            ));
+        }
+    }
     if chosen.len() != 7 {
         return Err(format!(
             "could only build {} of 7 plays from {} analyzed symbols; try again later",
             chosen.len(),
             analyses.len()
+        ));
+    }
+
+    // Trade Intelligence review: the app's own rules + historical replay +
+    // optional blind AI second opinions decide which candidates survive and
+    // replace any NO_GO with the next best candidate. This is wired into every
+    // slate, not a separate checklist to review.
+    let mind_on = crate::orchestrator::mind_enabled();
+    let mind_ai = mind_on && crate::orchestrator::mind_ai_enabled();
+    let risk_pct = 1.0;
+    let mut reviews: HashMap<String, Value> = HashMap::new();
+    let mut rejected: Vec<Value> = Vec::new();
+    let mut replaced: Vec<Value> = Vec::new();
+    if mind_on {
+        let review_one = |c: &Ranked| -> Value {
+            let draft = build_play(
+                session_date,
+                0,
+                Slot::Morning,
+                c,
+                &json!({}),
+                &json!({}),
+                &generated_at,
+                account_size,
+                account_source,
+            );
+            match crate::orchestrator::review_play(
+                cfg,
+                http,
+                session_date,
+                &draft,
+                Some(account_size),
+                risk_pct,
+                mind_ai,
+                now,
+            ) {
+                Ok(r) => r,
+                Err(e) => json!({
+                    "verdict": "ADJUST",
+                    "score": null,
+                    "headline": format!("Trade Intelligence could not check this play: {e}"),
+                    "evidence": null,
+                    "evidence_text": "",
+                    "checks": [],
+                    "notes": [],
+                    "suggestion": {"found": false, "text": "Check unavailable; play kept with caution."},
+                    "research": {"status": "error", "message": e},
+                    "second_opinions": [],
+                    "earnings": null,
+                    "checked_at_et": format_eastern(now)
+                }),
+            }
+        };
+        let initial_reviews = parallel_map(&chosen, 4, |c| (c.symbol.clone(), review_one(c)));
+        let mut map: HashMap<String, Value> = initial_reviews.into_iter().collect();
+        let mut attempted: HashSet<String> = HashSet::new();
+        let mut accepted: Vec<Ranked> = Vec::new();
+        let mut soft_rejected: Vec<(Ranked, Value)> = Vec::new();
+        for c in chosen.drain(..) {
+            attempted.insert(c.symbol.clone());
+            let r = map.remove(&c.symbol).unwrap_or(Value::Null);
+            if !crate::orchestrator::mind_keeps(&r) {
+                rejected.push(json!({"symbol": c.symbol, "headline": r["headline"]}));
+                if r["verdict"].as_str() != Some("NO_GO") {
+                    soft_rejected.push((c, r));
+                }
+            } else {
+                reviews.insert(c.symbol.clone(), r);
+                accepted.push(c);
+            }
+        }
+        // Replacements can come from the classified pool or from the
+        // fallback classification of other affordable symbols.
+        let mut replacement_pool: Vec<Ranked> = pool.clone();
+        for a in &analyses {
+            let sym = s(a, &["symbol"]).to_string();
+            if used.contains(&sym)
+                || attempted.contains(&sym)
+                || replacement_pool.iter().any(|c| c.symbol == sym)
+            {
+                continue;
+            }
+            if n(a, &["price"]) > max_price || INVERSE_ETFS.contains(&sym.as_str()) {
+                continue;
+            }
+            let is_etf = ETF_UNIVERSE.contains(&sym.as_str());
+            let p = classify_fallback(&sym, a);
+            replacement_pool.push(Ranked {
+                symbol: sym,
+                analysis: a.clone(),
+                is_etf,
+                is_inverse: false,
+                style: p.style,
+                conviction: p.conviction,
+                thesis: p.thesis,
+            });
+        }
+        replacement_pool.sort_by(|a, b| {
+            b.conviction
+                .partial_cmp(&a.conviction)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.symbol.cmp(&b.symbol))
+        });
+        let mut queue: Vec<Ranked> = replacement_pool
+            .into_iter()
+            .filter(|c| !used.contains(&c.symbol) && !attempted.contains(&c.symbol))
+            .collect();
+        let mut extra_reviewed = 0usize;
+        while accepted.len() < 7 && !queue.is_empty() && extra_reviewed < 20 {
+            let c = queue.remove(0);
+            if !attempted.insert(c.symbol.clone()) {
+                continue;
+            }
+            extra_reviewed += 1;
+            let r = review_one(&c);
+            if !crate::orchestrator::mind_keeps(&r) {
+                rejected.push(json!({"symbol": c.symbol, "headline": r["headline"]}));
+                if r["verdict"].as_str() != Some("NO_GO") {
+                    soft_rejected.push((c, r));
+                }
+            } else {
+                replaced.push(json!({"in": c.symbol, "verdict": r["verdict"]}));
+                reviews.insert(c.symbol.clone(), r);
+                accepted.push(c);
+            }
+        }
+        // If strict screening left fewer than seven, fill from the ADJUST
+        // candidates whose only problem was the historical edge (never from
+        // NO_GO vetoes) so the slate still has seven conditional plans.
+        let mut soft_iter = soft_rejected.into_iter();
+        while accepted.len() < 7 {
+            let Some((c, r)) = soft_iter.next() else {
+                break;
+            };
+            reviews.insert(c.symbol.clone(), r);
+            accepted.push(c);
+        }
+        chosen = accepted;
+    }
+    if chosen.len() != 7 {
+        return Err(format!(
+            "could only build {} of 7 plays after Trade Intelligence checks; try again later",
+            chosen.len()
         ));
     }
 
@@ -1414,7 +1647,7 @@ pub fn generate_playbook(
                 json!({"error": "enrichment missing"}),
             )
         });
-        plays.push(build_play(
+        let mut play = build_play(
             session_date,
             i + 1,
             *slot,
@@ -1422,7 +1655,21 @@ pub fn generate_playbook(
             &sent,
             &cat,
             &generated_at,
-        ));
+            account_size,
+            account_source,
+        );
+        if mind_on {
+            if let Some(r) = reviews.get(&c.symbol) {
+                let _ = crate::orchestrator::attach_review(
+                    &mut play,
+                    r,
+                    Some(account_size),
+                    risk_pct,
+                    account_source,
+                );
+            }
+        }
+        plays.push(play);
     }
 
     let uniq_warnings: Vec<String> = {
@@ -1460,8 +1707,25 @@ pub fn generate_playbook(
         "universe": {
             "scanned": universe.len(),
             "analyzed": analyses.len(),
+            "expensive_skipped": expensive_skipped,
+            "account": {
+                "size": round_to(account_size, 2),
+                "source": account_source,
+                "max_share_price": round_to(max_price, 2),
+                "min_shares": crate::orchestrator::MIN_SHARES,
+                "position_cap_pct": crate::orchestrator::MAX_POSITION_PCT,
+                "volume_concept": "Affordable shares let the account hold more shares, so a $1-3 move matters more than one expensive share; names priced above max_share_price are skipped when enough affordable plays exist."
+            },
             "errors": errors,
             "warnings": uniq_warnings,
+        },
+        "mind": {
+            "enabled": mind_on,
+            "ai_review": mind_ai,
+            "source": "Trade Intelligence (knowledge map + historical replay + blind AI second opinions)",
+            "kept": plays.iter().filter(|p| p["mind"]["verdict"].as_str() != Some("NO_GO")).count(),
+            "rejected": rejected,
+            "replacements": replaced,
         },
         "plays": plays,
         "disclaimer": "Research plans only — not investment advice. Scans use public data and transparent technical heuristics; entries are conditional and may never trigger. Prices can gap through stops, and past price behavior does not predict future results. Verify quotes, earnings dates and resolution details with your broker before acting. No real orders are placed by investor-mcp.",

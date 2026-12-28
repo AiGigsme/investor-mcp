@@ -508,7 +508,7 @@ pub fn tool_definitions() -> Vec<ToolDef> {
         tool(
             "list_models",
             "List AI Research Models",
-            "Show the optional AI research providers available for researching the 7 Plays or proposing new strategies: Muse 1.1 (Meta, default muse-ember-1.1), xAI (Grok), and Perplexity (Sonar, built-in web search + citations). Reports configured status, key source (environment variable name or local secrets file; key values are never shown), effective model/base URL and web support. Add keys only via CLI: investor-mcp models set-key <muse|xai|perplexity> (hidden prompt) or env MUSE_API_KEY / XAI_API_KEY / PERPLEXITY_API_KEY.",
+            "Show the optional AI research providers available for researching the 7 Plays or proposing new strategies: Muse 1.1 (Meta, default muse-ember-1.1), xAI (Grok), and Perplexity (live web search + citations). Reports configured status, key source (environment variable name or local secrets file; key values are never shown), effective model/base URL and web support. Add keys only via CLI: investor-mcp models set-key <muse|xai|perplexity> (hidden prompt) or env MUSE_API_KEY / XAI_API_KEY / PERPLEXITY_API_KEY.",
             schema(json!({}), &[]),
             true,
             false,
@@ -602,6 +602,64 @@ pub fn tool_definitions() -> Vec<ToolDef> {
             false,
             true,
             true,
+        ),
+        tool(
+            "trade_check",
+            "Check a Trade Idea",
+            "Judge a specific long trade (buy price, sell price, stop, shares, holding time) against the sourced trading knowledge map, replay the same plan on the stock's own daily history, look for earnings and news inside the holding window, and research it live with Perplexity when a key is configured. Returns GO, ADJUST or NO_GO with every check explained, plus a better-tested version when one exists. Pass either `text` in plain English or the separate fields. AI research can lower a rating, never raise it. Research only: never places orders.",
+            schema(
+                json!({
+                    "text": {"type": "string", "maxLength": 500, "description": "Plain English, e.g. \"buy 50 AAPL at 190, sell at 192.50, stop 188.75\". Separate fields override it."},
+                    "symbol": {"type": "string"},
+                    "entry": {"type": "number", "description": "Buy price"},
+                    "target": {"type": "number", "description": "Sell price"},
+                    "stop": {"type": "number", "description": "Stop-loss price. Default: one average daily range below entry"},
+                    "shares": {"type": "number"},
+                    "hold_sessions": {"type": "integer", "minimum": 1, "maximum": 20, "default": 2, "description": "Trading sessions held, counting the entry day. 2 is about 24 hours"},
+                    "account": {"type": "number", "description": "Account size in dollars, for the risk and position-size checks"},
+                    "risk_pct": {"type": "number", "default": 1, "description": "Percent of the account to risk, at most 2"},
+                    "setup": {"type": "string", "enum": ["limit", "breakout"], "description": "limit buys at or below entry; breakout buys only if price rises to entry"},
+                    "ai": {"type": "boolean", "default": true, "description": "Use Perplexity live research (costs API credit)"}
+                }),
+                &[],
+            ),
+            true,
+            false,
+            true,
+            true,
+        ),
+        tool(
+            "trade_ideas",
+            "Find Swing Trade Ideas",
+            "Scan liquid stocks for knowledge-map setups that are live now and fit a dollar move (default $1-3 per share within about 24 hours). Only setups that made money when replayed on that stock's own history survive, then the best are checked for earnings, news and live Perplexity research. Can return no ideas. Each idea is recorded in the shadow-performance ledger. Research only: never places orders.",
+            schema(
+                json!({
+                    "min_move": {"type": "number", "default": 1, "description": "Smallest target in dollars per share"},
+                    "max_move": {"type": "number", "default": 3, "description": "Largest target in dollars per share"},
+                    "max_hold_sessions": {"type": "integer", "minimum": 1, "maximum": 20, "default": 3},
+                    "symbols": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 80, "description": "Default: about 190 liquid stocks across every sector"},
+                    "max_price": {"type": "number", "description": "Highest share price. Default: a price the account can buy five shares of within 25% of its value"},
+                    "account": {"type": "number"},
+                    "risk_pct": {"type": "number", "default": 1},
+                    "top": {"type": "integer", "minimum": 1, "maximum": 5, "default": 3},
+                    "ai": {"type": "boolean", "default": true, "description": "Use Perplexity live research, plus blind second opinions from Muse and Grok when configured (costs API credit)"}
+                }),
+                &[],
+            ),
+            false,
+            false,
+            true,
+            true,
+        ),
+        tool(
+            "trading_knowledge",
+            "Trading Knowledge Map",
+            "The sourced knowledge map behind trade_check and trade_ideas: branches, claims, reasons, sources, caveats, the exact rule each node applies, and the strategies with their conditions. Includes any user files in ~/.investor-mcp/knowledge.",
+            schema(json!({}), &[]),
+            true,
+            false,
+            true,
+            false,
         ),
     ]
 }
@@ -791,6 +849,10 @@ impl Ctx {
             "daily_mover_playbook" => self.strategy_slate(args, "daily_mover"),
             "ride_sell_playbook" => self.strategy_slate(args, "ride_sell"),
             "strategy_summary" => self.strategy_summary(),
+            "trade_check" => self.trade_check(args),
+            "trade_ideas" => self.trade_ideas(args),
+            "trading_knowledge" => serde_json::to_value(crate::knowledge::load(&self.cfg))
+                .map_err(|e| format!("could not read the knowledge map: {e}")),
             other => Err(format!("unknown tool '{other}'")),
         }
     }
@@ -1798,6 +1860,63 @@ impl Ctx {
             },
             "note": "Conditional research plans, not investment advice. Every generated play is recorded in the shadow-performance ledger whether or not you take it. No real orders are placed; use the paper_buy hint for a simulated trade or Robinhood's official Trading MCP with approval for real trades.",
         }))
+    }
+
+    fn trade_check(&self, args: &Value) -> Result<Value, String> {
+        use crate::knowledge::Setup;
+        use crate::orchestrator::{check_trade, parse_idea, TradeIdea};
+        let text = opt_str(args, "text")?.filter(|t| !t.trim().is_empty());
+        let base = match &text {
+            Some(t) if t.chars().count() > 500 => {
+                return Err("`text` must be at most 500 characters".into())
+            }
+            Some(t) => Some(parse_idea(t)?),
+            None => None,
+        };
+        let num = |key: &str, fallback: Option<f64>| -> Result<Option<f64>, String> {
+            Ok(opt_f64(args, key)?.or(fallback))
+        };
+        let b = base.as_ref();
+        let need = |v: Option<f64>, key: &str| {
+            v.ok_or_else(|| format!("missing `{key}` (or describe the trade in `text`)"))
+        };
+        let idea = TradeIdea {
+            symbol: match (opt_str(args, "symbol")?, b) {
+                (Some(s), _) if !s.trim().is_empty() => s,
+                (_, Some(b)) => b.symbol.clone(),
+                _ => return Err("missing `symbol` (or describe the trade in `text`)".into()),
+            },
+            entry: need(num("entry", b.map(|b| b.entry))?, "entry")?,
+            target: need(num("target", b.map(|b| b.target))?, "target")?,
+            stop: num("stop", b.and_then(|b| b.stop))?,
+            shares: num("shares", b.and_then(|b| b.shares))?,
+            account: num("account", b.and_then(|b| b.account))?,
+            hold: opt_usize(args, "hold_sessions", 1, 20, b.map_or(2, |b| b.hold))?,
+            risk_pct: opt_f64(args, "risk_pct")?.unwrap_or(1.0),
+            setup: match opt_str(args, "setup")?.as_deref() {
+                None | Some("") => b.and_then(|b| b.setup),
+                Some("limit") => Some(Setup::Limit),
+                Some("breakout") => Some(Setup::Breakout),
+                Some(_) => return Err("`setup` must be limit or breakout".into()),
+            },
+        };
+        let ai = opt_bool(args, "ai")?.unwrap_or(true);
+        check_trade(&self.cfg, &self.http, &idea, ai, now_unix())
+    }
+
+    fn trade_ideas(&self, args: &Value) -> Result<Value, String> {
+        let req = crate::orchestrator::IdeaRequest {
+            symbols: opt_str_list(args, "symbols", 1, 80)?.unwrap_or_default(),
+            min_move: opt_f64(args, "min_move")?.unwrap_or(1.0),
+            max_move: opt_f64(args, "max_move")?.unwrap_or(3.0),
+            max_hold: opt_usize(args, "max_hold_sessions", 1, 20, 3)?,
+            account: opt_f64(args, "account")?,
+            risk_pct: opt_f64(args, "risk_pct")?.unwrap_or(1.0),
+            top: opt_usize(args, "top", 1, 5, 3)?,
+            max_price: opt_f64(args, "max_price")?,
+        };
+        let ai = opt_bool(args, "ai")?.unwrap_or(true);
+        crate::orchestrator::find_ideas(&self.cfg, &self.http, &req, ai, now_unix())
     }
 
     fn strategy_summary(&self) -> Result<Value, String> {

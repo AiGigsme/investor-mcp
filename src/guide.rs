@@ -36,6 +36,30 @@ stock/ETF swing-trade plans for the current or next US session:
   `investor-mcp dashboard --open` (local 127.0.0.1:8787 app with live review and a
   Refresh plays button). See resource `investor://seven-plays`.
 
+## Trade Intelligence is wired into every slate
+Every 7 Plays, Daily Mover and Ride & Sell candidate is automatically checked with the
+Trade Intelligence pipeline before it is shown: knowledge-map rules (from
+`knowledge/trading_map.json` plus `~/.investor-mcp/knowledge/`), own-history replay on
+the stock's daily bars after costs (ambiguous days count as a loss), and — when keys
+are saved — Perplexity live-event research plus blind Muse/Grok second opinions (ticker
+hidden; AI can only lower a verdict). NO_GO candidates are dropped and replaced by the
+next best affordable candidate; each surviving play carries a `mind` block (verdict GO /
+ADJUST, score, evidence, failed checks, live research, blind views) rendered on its
+card and an `account_fit` block.
+- Account size is read (read-only) from the signed-in agentic Robinhood MCP account,
+  falling back to the $10,000 example; override with `INVESTOR_ACCOUNT_SIZE`.
+- Volume concept: affordable shares let the account hold many shares (100 shares x a
+  $1–3 move beats 1 share of an expensive stock x the same move). 7 Plays now scans
+  the ~190-stock `SWING_UNIVERSE` plus liquid ETFs and movers, skips names above
+  `account x 25% / 5 shares` when enough affordable plays exist, boosts affordable names,
+  and reports suggested whole shares, gain at target, loss at stop and gain per $1 move.
+- Switches: `INVESTOR_TRADE_MIND=off` disables automatic review; `INVESTOR_TRADE_MIND_AI=0`
+  keeps rules+replay but skips paid AI calls; `INVESTOR_MAX_PRICE` overrides the cap.
+- Manual tools remain: `investor-mcp check "buy 50 AAPL at 190, sell at 192.50, stop 188.75"`,
+  `investor-mcp ideas [--min 1 --max 3 --account 2000]`, `investor-mcp knowledge`, the
+  Trade Intelligence dashboard page `/intelligence`, and MCP `trade_check` / `trade_ideas`
+  / `trading_knowledge`.
+
 ## More daily strategies: Daily Mover, Ride & Sell, and the Strategy Summary
 Three strategies share one play schema (conditional entry, stop, target 1/2, 1%-risk
 size, management plan, hard exit) and one shadow-performance ledger:
@@ -206,7 +230,7 @@ optional research layer. Keys are never printed, logged or returned through MCP.
 |---|---|---|---|---|
 | `muse` | `muse-ember-1.1` (Muse 1.1 / Meta) | https://api.meta.ai/v1 | `MUSE_API_KEY`, `MODEL_API_KEY`, `META_API_KEY` | model knowledge only |
 | `xai` | `grok-4.20-0309-reasoning` (xAI Grok) | https://api.x.ai/v1 | `XAI_API_KEY`, `GROK_API_KEY` | model knowledge only — legacy `search_parameters` Live Search is deprecated by xAI (HTTP 410) and is not sent |
-| `perplexity` | `sonar-pro` (Sonar) | https://api.perplexity.ai | `PERPLEXITY_API_KEY` | built-in live web search + citations |
+| `perplexity` | `fast` (Agent API effort level) | https://api.perplexity.ai | `PERPLEXITY_API_KEY` | built-in live web search + citations |
 
 Aliases accepted: `meta`/`meta-ai`/`muse-1.1` → `muse`; `grok`/`x-ai` → `xai`; `pplx`/`sonar` → `perplexity`.
 Override models with `investor-mcp models set-model <provider> <model>` or
@@ -218,7 +242,7 @@ beat the stored key (`secrets.json`, owner-only 0600).
 ## Add and test keys (in the app or CLI)
 **In-app (easiest):** run `investor-mcp dashboard --open`, click **🔑 Models & keys** (it
 opens automatically when no provider has a key). Each provider has its own clearly
-labelled row — **Muse 1.1 (Meta)** / `muse`, **xAI (Grok)** / `xai`, **Perplexity (Sonar)**
+labelled row — **Muse 1.1 (Meta)** / `muse`, **xAI (Grok)** / `xai`, **Perplexity**
 / `perplexity` — with its own password field, a key-format hint, **Save key**, **Test**,
 **Test all connections**, **Save model** and **Remove saved**. Saved keys are written to
 `secrets.json` (0600) and never shown again; the panel only shows "Configured · saved on
@@ -449,6 +473,11 @@ stop-breakout trigger), stop with % from entry, target 1 (sell 50%) and target 2
 (runner), reward/risk multiples, 1%-risk sizing example, management plan, hard exit
 date/time and a paper-trade hint. Every play is research, never an order.
 
+All generated slates also pass the automatic Trade Intelligence review described in the
+main guide (rules + history + optional live/blind AI; NO_GO candidates replaced) and carry
+`mind` and `account_fit` blocks. Sizing uses the connected agentic Robinhood MCP account
+size when available (else $10,000); set `INVESTOR_ACCOUNT_SIZE` to override.
+
 ## Daily Mover (same-session $1–4+ swings)
 - CLI: `investor-mcp daily-mover [--refresh] [--json] [--open]`
 - MCP: `daily_mover_playbook` (optional `refresh`)
@@ -512,6 +541,12 @@ date/time and a paper-trade hint. Every play is research, never an order.
   under `strategies/<id>/YYYY-MM-DD.json/.html` and `latest.html`.
 - This is a hypothetical simulation of the plan rules, not the user's fills and not
   investment advice. No real orders are ever placed.
+
+## Trade Intelligence
+- `trade_check` judges a specific long trade; `trade_ideas` finds live setups for a dollar
+  move; `trading_knowledge` returns the sourced rules behind both.
+- Verdicts: GO, ADJUST, NO_GO. Rules and price history decide; Perplexity can only lower one.
+- Report failed and unknown checks to the user, not just the verdict. No ideas is a valid answer.
 "#;
 
 pub fn resource_list() -> Value {

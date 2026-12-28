@@ -3,6 +3,41 @@
 use serde_json::Value;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// Full-day NYSE/Nasdaq holidays. Unscheduled closures are not modeled.
+pub fn is_market_holiday(date: &str) -> bool {
+    let Some((y, m, d)) = parse_date(date) else {
+        return false;
+    };
+    let day = days_from_civil(y, m, d);
+    let wd = weekday_from_days(day);
+    // Saturday holidays close Friday (except New Year's Day), Sunday ones Monday.
+    let observed = |hm: u32, hd: u32| {
+        let h = days_from_civil(y, hm, hd);
+        match weekday_from_days(h) {
+            6 if hm != 1 => day == h - 1,
+            0 => day == h + 1,
+            _ => day == h,
+        }
+    };
+    let nth_monday = |n: u32| wd == 1 && (d - 1) / 7 + 1 == n;
+    // Good Friday, from the anonymous Gregorian Easter algorithm.
+    let (a, b, c) = (y % 19, y / 100, y % 100);
+    let h = (19 * a + b - b / 4 - (b - (b + 8) / 25 + 1) / 3 + 15) % 30;
+    let l = (32 + 2 * (b % 4) + 2 * (c / 4) - h - c % 4) % 7;
+    let k = h + l - 7 * ((a + 11 * h + 22 * l) / 451) + 114;
+    let easter = days_from_civil(y, (k / 31) as u32, (k % 31 + 1) as u32);
+    observed(1, 1)
+        || (m == 1 && nth_monday(3))
+        || (m == 2 && nth_monday(3))
+        || day == easter - 2
+        || (m == 5 && wd == 1 && d > 24)
+        || observed(6, 19)
+        || observed(7, 4)
+        || (m == 9 && nth_monday(1))
+        || (m == 11 && wd == 4 && (d - 1) / 7 + 1 == 4)
+        || observed(12, 25)
+}
+
 /// Round to 6 decimal places and replace non-finite values with 0.
 pub fn clean(x: f64) -> f64 {
     if x.is_finite() {
@@ -412,6 +447,33 @@ pub fn next_session_date(unix: f64) -> (String, bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn market_holidays() {
+        for d in [
+            "2026-01-01",
+            "2026-01-19",
+            "2026-02-16",
+            "2026-04-03",
+            "2026-05-25",
+            "2026-06-19",
+            "2026-07-03",
+            "2026-09-07",
+            "2026-11-26",
+            "2026-12-25",
+            "2027-01-01",
+            "2027-03-26",
+            "2027-06-18",
+            "2027-07-05",
+            "2027-12-24",
+        ] {
+            assert!(is_market_holiday(d), "{d}");
+        }
+        // 2022-01-01 fell on a Saturday and markets opened on Friday.
+        for d in ["2026-12-28", "2021-12-31", "2026-07-06", "2027-05-24"] {
+            assert!(!is_market_holiday(d), "{d}");
+        }
+    }
 
     #[test]
     fn civil_roundtrip_and_epoch() {

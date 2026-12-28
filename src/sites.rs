@@ -751,6 +751,12 @@ fn wait_for_callback(listener: &TcpListener, state: &str) -> Result<String, Stri
         let mut reader = BufReader::new(stream.try_clone().map_err(|e| e.to_string())?);
         let mut first = String::new();
         let _ = reader.read_line(&mut first);
+        // Read the remaining headers: closing with unread input resets the
+        // connection, and the browser shows an error instead of our page.
+        let mut header = String::new();
+        while reader.read_line(&mut header).is_ok_and(|n| n > 2) {
+            header.clear();
+        }
         let target = first.split_whitespace().nth(1).unwrap_or("");
         if !target.starts_with("/callback") {
             let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
@@ -1658,6 +1664,46 @@ pub fn robinhood_overview(cfg: &Config, http: &HttpClient) -> Value {
     out["positions"] = json!(flat_positions);
     out["warnings"] = json!(warnings);
     out
+}
+
+/// Best-effort size of the agentic Robinhood MCP account for position
+/// sizing: reads the read-only account list + portfolio when the user is
+/// signed in. Returns None when signed out or unavailable (never an error).
+pub fn robinhood_account_size(cfg: &Config, http: &HttpClient) -> Option<f64> {
+    let site = robinhood_site_view(cfg);
+    if !signed_in(cfg, &site) {
+        return None;
+    }
+    let accts = tool_json(cfg, http, "get_accounts", json!({})).ok()?;
+    let arr = accts.pointer("/data/accounts")?.as_array()?;
+    let chosen = arr
+        .iter()
+        .find(|a| a.get("agentic_allowed").and_then(|x| x.as_bool()) == Some(true))
+        .or_else(|| {
+            arr.iter()
+                .find(|a| a.get("is_default").and_then(|x| x.as_bool()) == Some(true))
+        })
+        .or_else(|| arr.first())?;
+    let number = chosen.get("account_number")?.as_str()?;
+    if number.is_empty() {
+        return None;
+    }
+    let p = tool_json(
+        cfg,
+        http,
+        "get_portfolio",
+        json!({"account_number": number}),
+    )
+    .ok()?;
+    let d = p.get("data").unwrap_or(&p);
+    let vals = [
+        num_at(d, &["total_value"]),
+        num_at(d, &["cash"]),
+        num_at(d, &["buying_power", "buying_power"]),
+    ];
+    vals.into_iter()
+        .flatten()
+        .find(|v| v.is_finite() && *v >= 1.0)
 }
 
 fn account_label(a: &Value, number: &str) -> String {
