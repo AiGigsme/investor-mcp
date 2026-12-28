@@ -18,6 +18,13 @@
 - The account price limit now also applies to Daily Mover and Ride & Sell.
 - AI research runs only on candidates that pass the free checks.
 - The shadow ledger records new picks after a same-day refresh instead of dropping them.
+- Tests: 118 unit + 34 integration (152 total) covering own-setup replay, honest grading,
+  rejected-play listing/replacement, one-size cards and the OpenCode Go provider.
+- Live check (2026-12-28): all four providers replied OK to `models test` (Muse 1.1,
+  xAI Grok, Perplexity Agent API, OpenCode Go `deepseek-v4.1-flash`). First live
+  `playbook --refresh` at account $2,200 scanned 237 symbols, skipped 34 above $110,
+  rejected CHWY/HPQ/OKE with reasons and produced 7 grade-C conditional plays
+  (U, KMI, GM, KMX, DBX, VTRS, CCL; all ADJUST). No real orders.
 
 ## 0.8.2 — 2026-12-28
 
@@ -42,8 +49,9 @@
   status, the fake Go API rejects a missing `x-opencode-session`, alias + model override
   and research with only OpenCode configured.
 - Note: OpenCode Go is intended for coding-agent traffic (check its terms for market
-  research). The existing OpenCode CLI login credential on this machine was rejected as
-  a direct API key (HTTP 401); add a Console personal/service-account API key instead.
+  research). A Console personal/service-account API key is required (the OpenCode CLI
+  login credential was rejected as a direct API key, HTTP 401). Live-verified with a
+  Console key on 2026-12-28: `models test opencode` → `deepseek-v4.1-flash` replied OK.
 
 ## 0.8.1 — 2026-12-28
 
