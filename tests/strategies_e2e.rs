@@ -1402,3 +1402,96 @@ fn robinhood_investing_screen_overview_accounts_coverage_and_not_managed() {
     let _ = child.kill();
     let _ = child.wait();
 }
+
+#[test]
+fn header_status_dots_reflect_live_robinhood_and_models() {
+    let fake = FakeServer::start(market_router());
+    let dir = tempdir().unwrap();
+    let env = fake.env(dir.path());
+    let (mut child, addr) = dashboard_start(&env);
+
+    // Live status is green (all fake plays have live prices). Robinhood is
+    // not signed in -> red; no model keys -> red (0/3 ready).
+    let (status, _, body) = http_req(&addr, "GET", "/");
+    assert_eq!(status, 200);
+    assert!(
+        body.contains("id=\"live-dot\" class=\"sdot sdot-green\""),
+        "live dot not green"
+    );
+    assert!(body.contains("id=\"rh-dot\" class=\"sdot sdot-red\""));
+    assert!(body.contains("<span id=\"rh-label\">Connect Robinhood</span>"));
+    assert!(body.contains("id=\"keys-dot\" class=\"sdot sdot-red\""));
+    assert!(body.contains("(0/3 ready)"));
+    assert!(body.contains("updateRobinhoodDot") && body.contains("loadHeaderRobinhood"));
+    assert!(body.contains("updateModelsDot"));
+    // Same dots also appear on the other strategy pages.
+    for path in ["/daily-mover", "/ride-sell"] {
+        let (status, _, page) = http_req(&addr, "GET", path);
+        assert_eq!(status, 200);
+        assert!(
+            page.contains("id=\"rh-dot\" class=\"sdot sdot-red\""),
+            "{path}"
+        );
+        assert!(
+            page.contains("id=\"keys-dot\" class=\"sdot sdot-red\""),
+            "{path}"
+        );
+    }
+
+    // Two keys saved -> yellow (some configured, one missing).
+    let (code, _, err) = run_bin(
+        &["models", "set-key", "xai", "--stdin"],
+        &env,
+        Some("xai-test-status-key-0001"),
+    );
+    assert_eq!(code, 0, "{err}");
+    let (code, _, err) = run_bin(
+        &["models", "set-key", "perplexity", "--stdin"],
+        &env,
+        Some("pplx-test-status-key-0002"),
+    );
+    assert_eq!(code, 0, "{err}");
+    let (_, _, body) = http_req(&addr, "GET", "/");
+    assert!(
+        body.contains("id=\"keys-dot\" class=\"sdot sdot-yellow\""),
+        "expected yellow keys dot"
+    );
+    assert!(body.contains("(2/3 ready)"));
+
+    // Third key -> green (3/3 ready).
+    let (code, _, err) = run_bin(
+        &["models", "set-key", "muse", "--stdin"],
+        &env,
+        Some("muse-test-status-key-0003"),
+    );
+    assert_eq!(code, 0, "{err}");
+    let (_, _, body) = http_req(&addr, "GET", "/");
+    assert!(
+        body.contains("id=\"keys-dot\" class=\"sdot sdot-green\""),
+        "expected green keys dot"
+    );
+    assert!(body.contains("(3/3 ready)"));
+
+    // Sign in to Robinhood -> green connected dot and label on the page.
+    dashboard_fake_sign_in(&addr);
+    let (_, _, body) = http_req(&addr, "GET", "/");
+    assert!(
+        body.contains("id=\"rh-dot\" class=\"sdot sdot-green\""),
+        "expected green robinhood dot"
+    );
+    assert!(
+        body.contains("Robinhood · Connected"),
+        "expected Connected label"
+    );
+    assert!(body.contains("id=\"keys-dot\" class=\"sdot sdot-green\""));
+
+    // Sign out -> red not-connected dot again.
+    let (status, _, _) = http_post_json(&addr, "/api/robinhood/logout", "{}");
+    assert_eq!(status, 200);
+    let (_, _, body) = http_req(&addr, "GET", "/");
+    assert!(body.contains("id=\"rh-dot\" class=\"sdot sdot-red\""));
+    assert!(body.contains("<span id=\"rh-label\">Connect Robinhood</span>"));
+
+    let _ = child.kill();
+    let _ = child.wait();
+}
