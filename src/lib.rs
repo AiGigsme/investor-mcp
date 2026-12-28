@@ -13,6 +13,7 @@ pub mod config;
 pub mod daily_mover;
 pub mod dashboard;
 pub mod guide;
+pub mod history;
 pub mod http;
 pub mod indicators;
 pub mod intelligence_html;

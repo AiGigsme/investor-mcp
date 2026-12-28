@@ -28,7 +28,7 @@ const FORMS: &str = r#"
         <label>Hold for<select id="ti-hold"><option value="1">Same day</option><option value="2" selected>About 24 hours</option><option value="3">3 sessions</option><option value="5">5 sessions</option></select></label>
       </div>
     </details>
-    <div class="ti-actions"><button class="primary ti-go" id="ti-check-btn" type="submit">Check this stock / trade</button><span class="ti-msg" id="ti-check-msg" role="status"></span></div>
+    <div class="ti-actions"><button class="primary ti-go" id="ti-check-btn" type="submit">Check this stock / trade</button><button type="button" id="ti-history-btn" title="Review saved checks again without calling AI">History</button><span class="ti-msg" id="ti-check-msg" role="status"></span></div>
   </form>
   <form class="ti-card" id="ti-ideas">
     <h2>Find me a trade</h2>

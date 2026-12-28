@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.10.2 — 2026-12-28
+
+- **Check history button**: every completed `trade_check` run (ticker-only strategy scan
+  or a full-trade check, in the dashboard, CLI or MCP) is now saved locally owner-only
+  to `~/.investor-mcp/trade_check_history.json` (0600, newest 50, no API keys/tokens).
+  Each entry stores the input label, symbol, verdict, score, headline, the full result
+  (strategies, saved slate mentions, candidate plan, checks, live research, blind second
+  opinions) plus `history_id` / `history_saved_at`.
+- **Review without re-running AI**: `/intelligence` **Check a trade** now has a **History**
+  button that lists saved checks (newest first) and reopens any entry in the normal
+  result card/map. Loading history is a local file read through `GET
+  /api/trade-check/history` + `POST /api/trade-check/history/get` — **no model/network
+  calls**; the view is labelled "review only — no AI calls made" with a Back to History
+  button.
+- New `src/history.rs` (atomic private writes, corrupt-file tolerant, unknown-id/missing-id
+  errors), dashboard routes, `intelligence.js` history UI + CSS, README/guide updates.
+- Tests: 127 unit + 39 integration (166 total). New `history::tests::
+  saves_lists_and_replays_owner_only_without_network` and
+  `trade_check_history_replays_saved_runs_without_calling_ai_again` (first AI run saved,
+  list/get return the same result while model-request count stays unchanged, bad ids
+  rejected, second run newest-first, owner-only file, no fake keys leaked; existing page
+  test checks the History button/JS).
+
 ## 0.10.1 — 2026-12-28
 
 - **Check a trade now accepts a ticker alone** (`R`, `NVDA`, …) and answers "which

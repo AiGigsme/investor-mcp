@@ -603,7 +603,9 @@ size when available (else $10,000); set `INVESTOR_ACCOUNT_SIZE` to override.
 - `trade_check` accepts a ticker alone (e.g. `R`): it scans every knowledge-map strategy's
   conditions and own-history replay for that stock, lists saved slate plays mentioning it,
   builds a live-data candidate plan and lets the AI trade mind take a crack; with entry,
-  target and stop it judges that specific long trade. `trade_ideas` finds live setups for a
+  target and stop it judges that specific long trade. Every completed check is saved
+  owner-only in `$INVESTOR_MCP_HOME/trade_check_history.json` (newest 50), and the
+  dashboard's **History** button reopens past runs from disk without new AI/network calls. `trade_ideas` finds live setups for a
   dollar move; `trading_knowledge` returns the sourced rules behind both.
 - Verdicts: GO, ADJUST, NO_GO. Rules and price history decide; Perplexity can only lower one.
 - Report failed and unknown checks to the user, not just the verdict. No ideas is a valid answer.

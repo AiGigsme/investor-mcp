@@ -1933,7 +1933,7 @@ impl Ctx {
             Some(_) => return Err("`setup` must be limit or breakout".into()),
         };
         let ai = opt_bool(args, "ai")?.unwrap_or(true);
-        match (entry, target) {
+        let result = match (entry, target) {
             (Some(entry), Some(target)) => {
                 let idea = TradeIdea {
                     symbol,
@@ -1958,7 +1958,17 @@ impl Ctx {
                 ai,
                 now_unix(),
             ),
+        };
+        let mut out = result?;
+        // Keep the completed run locally so the History button can reopen it
+        // without calling any AI provider again.
+        if let Ok(meta) = crate::history::save_check(&self.cfg, args, &out) {
+            if let Some(o) = out.as_object_mut() {
+                o.insert("history_id".into(), meta["id"].clone());
+                o.insert("history_saved_at".into(), meta["saved_at"].clone());
+            }
         }
+        Ok(out)
     }
 
     fn trade_ideas(&self, args: &Value) -> Result<Value, String> {

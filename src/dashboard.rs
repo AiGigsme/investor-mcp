@@ -817,6 +817,26 @@ pub fn serve_dashboard(
                     let (status, reason, v) = api_tool(&ctx, "trade_check", &body);
                     respond(&mut stream, status, reason, "application/json", &v.to_string())
                 }
+                ("GET", "/api/trade-check/history") => {
+                    let v = crate::history::list_checks(cfg);
+                    respond(&mut stream, 200, "OK", "application/json", &v.to_string())
+                }
+                ("POST", "/api/trade-check/history/get") => {
+                    let res = parse_json_body(&body).and_then(|v| {
+                        let id = v.get("id").and_then(|x| x.as_str()).unwrap_or("");
+                        crate::history::get_check(cfg, id)
+                    });
+                    match res {
+                        Ok(v) => respond(&mut stream, 200, "OK", "application/json", &v.to_string()),
+                        Err(e) => respond(
+                            &mut stream,
+                            400,
+                            "Bad Request",
+                            "application/json",
+                            &json!({"ok": false, "error": e}).to_string(),
+                        ),
+                    }
+                }
                 ("POST", "/api/trade-ideas") => {
                     let (status, reason, v) = api_tool(&ctx, "trade_ideas", &body);
                     respond(&mut stream, status, reason, "application/json", &v.to_string())

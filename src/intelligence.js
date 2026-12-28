@@ -183,6 +183,64 @@
     }catch(e){ msg.className='ti-msg err'; msg.textContent=e instanceof TypeError?'Could not reach the app. Is the dashboard still running?':e.message; }
     finally{ document.querySelectorAll('.ti-go').forEach(function(b){ b.disabled=false; }); btn.textContent=label; }
   }
+  function setCheckMsg(msg,err){ var m=$('ti-check-msg'); if(!m) return; m.className='ti-msg'+(err?' err':''); m.textContent=msg||''; }
+  function verdictTone(v){ return v==='GO'?'go':(v==='NO_GO'?'no':'warn'); }
+  function savedTime(e){
+    var t=e.saved_at_et||e.saved_at||'';
+    return String(t).replace('T',' ').replace(/\.\d+Z?$/,'').replace(/Z$/,'').slice(0,19);
+  }
+  async function loadHistory(){
+    var o=$('ti-results'), h=el('div','ti-card');
+    var btn=$('ti-history-btn'); if(btn) btn.disabled=true;
+    setCheckMsg('Loading saved checks (local read, no AI calls)…',false);
+    try{
+      var r=await fetch('/api/trade-check/history'), j=await r.json();
+      if(!r.ok||!j||j.ok===false) throw new Error((j&&j.error)||('Could not load history ('+r.status+')'));
+      setCheckMsg('',false);
+      h.appendChild(el('h2','','Check history'));
+      h.appendChild(el('p','ti-sub','Saved runs on this computer. Click one to review it again — reading history is local and never calls the AI providers.'));
+      var list=el('div','ti-history-list');
+      var hist=j.history||[];
+      if(!hist.length){ h.appendChild(el('p','ti-text','No saved checks yet. Run a ticker or trade check and it will appear here.')); }
+      hist.forEach(function(e){
+        var row=el('button','ti-history-row');
+        row.type='button';
+        row.setAttribute('aria-label','Review saved check '+(e.input_label||e.symbol||''));
+        var top=el('div','ti-history-top');
+        top.appendChild(el('span','ti-history-badge '+verdictTone(e.verdict),e.verdict||'—'));
+        if(e.symbol) top.appendChild(el('span','ti-history-sym',e.symbol));
+        if(e.saved_at_et||e.saved_at) top.appendChild(el('span','ti-history-time',savedTime(e)));
+        row.appendChild(top);
+        row.appendChild(el('div','ti-history-label',e.input_label||(e.mode==='symbol_scan'?'ticker scan':'trade check')));
+        if(e.headline) row.appendChild(el('div','ti-history-headline',e.headline));
+        row.onclick=function(){ openHistoryEntry(e.id); };
+        list.appendChild(row);
+      });
+      h.appendChild(list);
+      o.textContent=''; o.appendChild(h); o.scrollIntoView({behavior:'smooth',block:'start'});
+    }catch(e){ setCheckMsg(e.message||'Could not load history.',true); }
+    finally{ if(btn) btn.disabled=false; }
+  }
+  async function openHistoryEntry(id){
+    var o=$('ti-results');
+    setCheckMsg('Opening saved check (local read, no AI calls)…',false);
+    try{
+      var r=await fetch('/api/trade-check/history/get',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:id})});
+      var j=null; try{ j=await r.json(); }catch(e){}
+      if(!r.ok||!j||j.ok===false) throw new Error((j&&j.error)||('Could not open saved check ('+r.status+')'));
+      setCheckMsg('',false);
+      var res=j.result||j.entry&&j.entry.result;
+      o.textContent='';
+      var bar=el('div','ti-actions');
+      var back=el('button','','← History'); back.type='button'; back.onclick=loadHistory; bar.appendChild(back);
+      var savedLabel=j.saved_at_et?('Saved '+j.saved_at_et+' · review only — no AI calls made.'):'Saved check · review only — no AI calls made.';
+      bar.appendChild(el('span','ti-msg',savedLabel));
+      o.appendChild(bar);
+      if(res){ o.appendChild(card(res)); light(res); }
+      o.scrollIntoView({behavior:'smooth',block:'start'});
+    }catch(e){ setCheckMsg(e.message||'Could not open saved check.',true); }
+  }
+  if($('ti-history-btn')) $('ti-history-btn').onclick=loadHistory;
   $('ti-check').onsubmit=function(ev){
     ev.preventDefault();
     run($('ti-check-btn'),$('ti-check-msg'),'Checking rules, history and news. This can take up to a minute.','/api/trade-check',function(){

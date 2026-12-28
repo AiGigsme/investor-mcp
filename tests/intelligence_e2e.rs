@@ -236,6 +236,7 @@ fn dashboard_serves_the_page_and_shares_the_tool_path() {
     let (code, page) = send("GET", "/intelligence", "");
     assert_eq!(code, "200");
     assert!(page.contains("id=\"ti-check\"") && page.contains("href=\"/robinhood\""));
+    assert!(page.contains("id=\"ti-history-btn\"") && page.contains("loadHistory"));
     let body =
         json!({"symbol": "NFLX", "entry": px, "target": px + 2.0, "stop": px - 2.0}).to_string();
     let (code, b) = send("POST", "/api/trade-check", &body);
@@ -496,4 +497,164 @@ fn ticker_only_check_lists_strategies_and_lets_the_mind_take_a_crack() {
     assert!(full.get("mode").is_none(), "{full:#}");
     assert_eq!(full["symbol"], "F");
     assert!((full["plan"]["entry"].as_f64().unwrap() - px).abs() < 0.01);
+}
+
+#[test]
+fn trade_check_history_replays_saved_runs_without_calling_ai_again() {
+    let fake = FakeServer::start(market_router());
+    let dir = tempdir().unwrap();
+    let env = model_env(&fake, dir.path());
+    let mut child = bin_command(&env)
+        .args(["dashboard", "--port", "0"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut out = BufReader::new(child.stdout.take().unwrap());
+    let mut line = String::new();
+    out.read_line(&mut line).unwrap();
+    let addr = line
+        .trim()
+        .rsplit("http://")
+        .next()
+        .unwrap()
+        .trim_end_matches('/')
+        .to_string();
+    let send = |method: &str, path: &str, body: &str| {
+        let mut s = TcpStream::connect(&addr).unwrap();
+        let req = format!(
+            "{method} {path} HTTP/1.1\r\nHost: x\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        s.write_all(req.as_bytes()).unwrap();
+        let mut r = String::new();
+        s.read_to_string(&mut r).unwrap();
+        let (h, b) = r.split_once("\r\n\r\n").unwrap();
+        (h.split(' ').nth(1).unwrap().to_string(), b.to_string())
+    };
+    let ai_calls = || {
+        fake.requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|r| r.contains("/v1/agent") || r.contains("/chat/completions"))
+            .count()
+    };
+
+    // First run: ticker-only check with AI on. It should be saved.
+    let before = ai_calls();
+    let (code, b) = send("POST", "/api/trade-check", r#"{"text":"F","ai":true}"#);
+    assert_eq!(code, "200", "{b}");
+    let first: Value = serde_json::from_str(&b).unwrap();
+    assert_eq!(first["mode"], "symbol_scan");
+    assert_eq!(first["symbol"], "F");
+    assert_eq!(first["research"]["status"], "ok");
+    let id1 = first["history_id"]
+        .as_str()
+        .expect("history_id")
+        .to_string();
+    assert!(id1.starts_with("chk-"), "{id1}");
+    let calls_after_first = ai_calls();
+    assert_eq!(
+        calls_after_first,
+        before + 3,
+        "one live research call plus two blind reviewers"
+    );
+
+    // History list is local: no model calls.
+    let (code, b) = send("GET", "/api/trade-check/history", "");
+    assert_eq!(code, "200", "{b}");
+    let list: Value = serde_json::from_str(&b).unwrap();
+    assert_eq!(list["ok"], true);
+    assert_eq!(list["count"], 1);
+    let h = &list["history"][0];
+    assert_eq!(h["id"], id1.as_str());
+    assert_eq!(h["symbol"], "F");
+    assert_eq!(h["mode"], "symbol_scan");
+    assert_eq!(h["input_label"], "F");
+    assert!(
+        h.get("result").is_none(),
+        "list stays small; load one entry"
+    );
+    assert_eq!(ai_calls(), calls_after_first, "listing history calls no AI");
+
+    // Reopen the saved run: same result, zero AI calls.
+    let (code, b) = send(
+        "POST",
+        "/api/trade-check/history/get",
+        &json!({"id": id1}).to_string(),
+    );
+    assert_eq!(code, "200", "{b}");
+    let saved: Value = serde_json::from_str(&b).unwrap();
+    assert_eq!(saved["ok"], true);
+    assert_eq!(saved["id"], id1.as_str());
+    let res = &saved["result"];
+    assert_eq!(res["mode"], "symbol_scan");
+    assert_eq!(res["symbol"], "F");
+    assert_eq!(res["verdict"], first["verdict"]);
+    assert_eq!(res["headline"], first["headline"]);
+    assert_eq!(res["strategies"].as_array().unwrap().len(), 4);
+    assert_eq!(res["research"]["status"], "ok");
+    assert_eq!(res["research"]["verdict"], first["research"]["verdict"]);
+    assert_eq!(res["history_id"], id1.as_str());
+    assert_eq!(
+        ai_calls(),
+        calls_after_first,
+        "reopening history calls no AI"
+    );
+
+    // Bad / unknown ids fail clearly without touching providers.
+    let (code, b) = send("POST", "/api/trade-check/history/get", "{}");
+    assert_eq!(code, "400");
+    assert!(b.contains("missing"), "{b}");
+    let (code, b) = send(
+        "POST",
+        "/api/trade-check/history/get",
+        r#"{"id":"chk-nope"}"#,
+    );
+    assert_eq!(code, "400");
+    assert!(b.contains("unknown saved check"), "{b}");
+    assert_eq!(ai_calls(), calls_after_first);
+
+    // Second run (AI off) adds a newest-first entry; the first is still there.
+    let (code, b) = send("POST", "/api/trade-check", r#"{"text":"F","ai":false}"#);
+    assert_eq!(code, "200", "{b}");
+    let second: Value = serde_json::from_str(&b).unwrap();
+    let id2 = second["history_id"].as_str().unwrap().to_string();
+    assert_ne!(id1, id2);
+    assert_eq!(second["research"]["status"], "off");
+    assert_eq!(ai_calls(), calls_after_first);
+    let (_, b) = send("GET", "/api/trade-check/history", "");
+    let list: Value = serde_json::from_str(&b).unwrap();
+    assert_eq!(list["count"], 2);
+    assert_eq!(list["history"][0]["id"], id2.as_str());
+    assert_eq!(list["history"][1]["id"], id1.as_str());
+    let (_, b) = send(
+        "POST",
+        "/api/trade-check/history/get",
+        &json!({"id": id1}).to_string(),
+    );
+    let old: Value = serde_json::from_str(&b).unwrap();
+    assert_eq!(old["result"]["research"]["status"], "ok");
+
+    // Saved owner-only, and no API keys/tokens leak into the history file.
+    let path = dir.path().join("trade_check_history.json");
+    assert!(path.exists());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+    let text = std::fs::read_to_string(&path).unwrap();
+    for secret in [
+        "sk-test-xai-secret-0001",
+        "pplx-test-secret-0002",
+        "muse-test-secret-0003",
+    ] {
+        assert!(!text.contains(secret), "secret leaked: {secret}");
+    }
+
+    let _ = child.kill();
+    let _ = child.wait();
 }
