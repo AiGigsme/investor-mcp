@@ -383,6 +383,7 @@ fn provider_label(id: &str) -> &'static str {
         "muse" => "Muse 1.1",
         "xai" => "xAI",
         "perplexity" => "Perplexity",
+        "opencode" => "OpenCode Go",
         _ => "Model",
     }
 }

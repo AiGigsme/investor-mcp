@@ -835,9 +835,22 @@ pub fn market_router(
                 "xai"
             } else if lower.contains("muse") {
                 "muse"
+            } else if lower.contains("deepseek") {
+                "opencode"
             } else {
                 "other"
             };
+            if provider == "opencode"
+                && headers
+                    .get("x-opencode-session")
+                    .map(|v| v.trim().is_empty())
+                    .unwrap_or(true)
+            {
+                return FakeReply::json(
+                    400,
+                    r#"{"type":"error","error":{"type":"MissingSessionID","message":"Request is missing x-opencode-session"}}"#.into(),
+                );
+            }
             let user_text = req["messages"]
                 .as_array()
                 .and_then(|arr| arr.iter().rev().find(|m| m["role"] == "user"))

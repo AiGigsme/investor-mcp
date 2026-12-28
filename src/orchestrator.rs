@@ -888,7 +888,7 @@ CONFIRM means the plan is internally sensible. CAUTION means one thing deserves 
 /// lean toward famous, large technology names; one that cannot see the name
 /// cannot play favourites.
 fn blind_panel(cfg: &Config, j: &Judgement, p: &Plan) -> Vec<Value> {
-    let specs: Vec<_> = ["muse", "xai"]
+    let specs: Vec<_> = ["muse", "xai", "opencode"]
         .iter()
         .filter_map(|id| models::resolve_spec(id).ok())
         .filter(|s| models::resolve_key(cfg, s).is_some())
@@ -935,7 +935,10 @@ fn blind_panel(cfg: &Config, j: &Judgement, p: &Plan) -> Vec<Value> {
 fn apply_panel(v: Verdict, panel: &[Value]) -> Verdict {
     let answered = panel.iter().filter(|p| p["status"] == "ok").count();
     let avoid = panel.iter().filter(|p| p["verdict"] == "AVOID").count();
-    if avoid >= 2 && avoid == answered {
+    // One grumpy reviewer changes nothing; at least two AVOID verdicts and a
+    // majority (both of two, or two of three when OpenCode Go is configured)
+    // lower the rating to ADJUST.
+    if avoid >= 2 && avoid * 2 > answered {
         v.min(Verdict::Adjust)
     } else {
         v

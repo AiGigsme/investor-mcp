@@ -1470,7 +1470,7 @@ pub fn render_strategy_page(
         esc(disclaimer)
     ));
     html.push_str("<div><b>How to refresh:</b> CLI <code>investor-mcp playbook</code> (add <code>--refresh</code> for a fresh slate, <code>--open</code> to open this page) or, for a live local app, run <code>investor-mcp dashboard</code> and open <code>http://127.0.0.1:8787/</code>. MCP tools: <code>daily_playbook</code> and <code>play_review</code>.</div>");
-    html.push_str("<div><b>AI research (optional):</b> add a key once with <code>investor-mcp models set-key perplexity|xai|muse</code> (hidden prompt; or env <code>PERPLEXITY_API_KEY</code> / <code>XAI_API_KEY</code> / <code>MUSE_API_KEY</code>), check with <code>investor-mcp models test</code>, then run <code>investor-mcp research</code> (or <b>✦ AI research</b> in the dashboard) to have models review all 7 plays and suggest a new strategy. Ask questions with <code>investor-mcp ask \"...\"</code>; request a new strategy with <code>investor-mcp strategy \"...\"</code>. MCP tools: <code>research_playbook</code>, <code>ask_models</code>, <code>model_strategy</code>, <code>list_models</code>.</div>");
+    html.push_str("<div><b>AI research (optional):</b> add a key once with <code>investor-mcp models set-key perplexity|xai|muse|opencode</code> (hidden prompt; or env <code>PERPLEXITY_API_KEY</code> / <code>XAI_API_KEY</code> / <code>MUSE_API_KEY</code> / <code>OPENCODE_API_KEY</code>), check with <code>investor-mcp models test</code>, then run <code>investor-mcp research</code> (or <b>✦ AI research</b> in the dashboard) to have models review all 7 plays and suggest a new strategy. Ask questions with <code>investor-mcp ask \"...\"</code>; request a new strategy with <code>investor-mcp strategy \"...\"</code>. MCP tools: <code>research_playbook</code>, <code>ask_models</code>, <code>model_strategy</code>, <code>list_models</code>.</div>");
     html.push_str(&format!(
         "<div><b>Files:</b> saved JSON and HTML live in <code>~/.investor-mcp/playbooks/</code> ({}.json · {}.html · latest.html). Timing uses US/Eastern; exchange holidays are not modeled, so if markets are closed simply regenerate on the next trading day.</div>",
         esc(session_date),
@@ -1641,7 +1641,7 @@ pub fn render_strategy_page(
   };
   window.testAllModels=async function(){
     var btn=document.getElementById('test-all-btn'); if(btn){ btn.disabled=true; btn.textContent='Testing…'; }
-    ['muse','xai','perplexity'].forEach(function(id){ var el=document.getElementById('ktest-'+id); if(el){ el.className='ktest'; el.textContent='Testing…'; } });
+    ['muse','xai','perplexity','opencode'].forEach(function(id){ var el=document.getElementById('ktest-'+id); if(el){ el.className='ktest'; el.textContent='Testing…'; } });
     try{
       var r=await fetch('/api/models/test',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
       var j=await r.json(); if(!r.ok||!j.ok){ throw new Error(j.error||('HTTP '+r.status)); }
@@ -2492,16 +2492,16 @@ mod tests {
         assert_eq!(rh_red.robinhood.tone, "red");
         assert_eq!(rh_red.robinhood.label, "Connect Robinhood");
 
-        // Models: 3/3 = green, partial = yellow, none = red.
-        let m3 = g.clone().models(3, 3);
-        assert_eq!(m3.models.tone, "green");
-        assert_eq!(m3.models.label, "(3/3 ready)");
-        let m2 = g.clone().models(2, 3);
+        // Models: all ready = green, partial = yellow, none = red.
+        let m4 = g.clone().models(4, 4);
+        assert_eq!(m4.models.tone, "green");
+        assert_eq!(m4.models.label, "(4/4 ready)");
+        let m2 = g.clone().models(2, 4);
         assert_eq!(m2.models.tone, "yellow");
-        assert_eq!(m2.models.label, "(2/3 ready)");
-        let m0 = g.models(0, 3);
+        assert_eq!(m2.models.label, "(2/4 ready)");
+        let m0 = g.models(0, 4);
         assert_eq!(m0.models.tone, "red");
-        assert_eq!(m0.models.label, "(0/3 ready)");
+        assert_eq!(m0.models.label, "(0/4 ready)");
     }
 
     #[test]
@@ -2511,7 +2511,7 @@ mod tests {
         let links = dashboard_links();
         let status = HeaderStatus::base(&pb, &rv)
             .robinhood(true, 88, false, "Signed in · token expires in 60m")
-            .models(3, 3);
+            .models(4, 4);
         let opts = PageOptions {
             dashboard: true,
             badge: "7 PLAYS",
@@ -2527,7 +2527,7 @@ mod tests {
         assert!(html.contains("id=\"rh-dot\" class=\"sdot sdot-green\""));
         assert!(html.contains("Robinhood · Connected"));
         assert!(html.contains("id=\"keys-dot\" class=\"sdot sdot-green\""));
-        assert!(html.contains("(3/3 ready)"));
+        assert!(html.contains("(4/4 ready)"));
         assert!(html.contains("updateRobinhoodDot"));
         assert!(html.contains("loadHeaderRobinhood"));
         assert!(html.contains("updateModelsDot"));

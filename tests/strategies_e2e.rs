@@ -1411,7 +1411,7 @@ fn header_status_dots_reflect_live_robinhood_and_models() {
     let (mut child, addr) = dashboard_start(&env);
 
     // Live status is green (all fake plays have live prices). Robinhood is
-    // not signed in -> red; no model keys -> red (0/3 ready).
+    // not signed in -> red; no model keys -> red (0/4 ready).
     let (status, _, body) = http_req(&addr, "GET", "/");
     assert_eq!(status, 200);
     assert!(
@@ -1421,7 +1421,7 @@ fn header_status_dots_reflect_live_robinhood_and_models() {
     assert!(body.contains("id=\"rh-dot\" class=\"sdot sdot-red\""));
     assert!(body.contains("<span id=\"rh-label\">Connect Robinhood</span>"));
     assert!(body.contains("id=\"keys-dot\" class=\"sdot sdot-red\""));
-    assert!(body.contains("(0/3 ready)"));
+    assert!(body.contains("(0/4 ready)"));
     assert!(body.contains("updateRobinhoodDot") && body.contains("loadHeaderRobinhood"));
     assert!(body.contains("updateModelsDot"));
     // Same dots also appear on the other strategy pages.
@@ -1456,9 +1456,9 @@ fn header_status_dots_reflect_live_robinhood_and_models() {
         body.contains("id=\"keys-dot\" class=\"sdot sdot-yellow\""),
         "expected yellow keys dot"
     );
-    assert!(body.contains("(2/3 ready)"));
+    assert!(body.contains("(2/4 ready)"));
 
-    // Third key -> green (3/3 ready).
+    // Third key -> still yellow (3/4 ready; OpenCode Go still missing).
     let (code, _, err) = run_bin(
         &["models", "set-key", "muse", "--stdin"],
         &env,
@@ -1466,11 +1466,22 @@ fn header_status_dots_reflect_live_robinhood_and_models() {
     );
     assert_eq!(code, 0, "{err}");
     let (_, _, body) = http_req(&addr, "GET", "/");
+    assert!(body.contains("id=\"keys-dot\" class=\"sdot sdot-yellow\""));
+    assert!(body.contains("(3/4 ready)"));
+
+    // Fourth key (OpenCode Go) -> green (4/4 ready).
+    let (code, _, err) = run_bin(
+        &["models", "set-key", "opencode", "--stdin"],
+        &env,
+        Some("oc-test-status-key-0004"),
+    );
+    assert_eq!(code, 0, "{err}");
+    let (_, _, body) = http_req(&addr, "GET", "/");
     assert!(
         body.contains("id=\"keys-dot\" class=\"sdot sdot-green\""),
         "expected green keys dot"
     );
-    assert!(body.contains("(3/3 ready)"));
+    assert!(body.contains("(4/4 ready)"));
 
     // Sign in to Robinhood -> green connected dot and label on the page.
     dashboard_fake_sign_in(&addr);

@@ -508,7 +508,7 @@ pub fn tool_definitions() -> Vec<ToolDef> {
         tool(
             "list_models",
             "List AI Research Models",
-            "Show the optional AI research providers available for researching the 7 Plays or proposing new strategies: Muse 1.1 (Meta, default muse-ember-1.1), xAI (Grok), and Perplexity (live web search + citations). Reports configured status, key source (environment variable name or local secrets file; key values are never shown), effective model/base URL and web support. Add keys only via CLI: investor-mcp models set-key <muse|xai|perplexity> (hidden prompt) or env MUSE_API_KEY / XAI_API_KEY / PERPLEXITY_API_KEY.",
+            "Show the optional AI research providers available for researching the 7 Plays or proposing new strategies: Muse 1.1 (Meta, default muse-ember-1.1), xAI (Grok), Perplexity (live web search + citations), and OpenCode Go (default deepseek-v4.1-flash). Reports configured status, key source (environment variable name or local secrets file; key values are never shown), effective model/base URL and web support. Add keys only via CLI: investor-mcp models set-key <muse|xai|perplexity|opencode> (hidden prompt) or env MUSE_API_KEY / XAI_API_KEY / PERPLEXITY_API_KEY / OPENCODE_API_KEY.",
             schema(json!({}), &[]),
             true,
             false,
@@ -1774,7 +1774,7 @@ impl Ctx {
 
     fn list_models(&self) -> Result<Value, String> {
         let mut status = crate::models::status(&self.cfg);
-        status["note"] = json!("Keys are never shown, logged or returned. Add or rotate keys only via CLI: `investor-mcp models set-key <muse|xai|perplexity>` (hidden prompt), or env MUSE_API_KEY / MODEL_API_KEY / XAI_API_KEY / PERPLEXITY_API_KEY. Check connectivity with `investor-mcp models test`. Optional AI research can be wrong; verify facts and citations.");
+        status["note"] = json!("Keys are never shown, logged or returned. Add or rotate keys only via CLI: `investor-mcp models set-key <muse|xai|perplexity|opencode>` (hidden prompt), or env MUSE_API_KEY / MODEL_API_KEY / XAI_API_KEY / PERPLEXITY_API_KEY / OPENCODE_API_KEY. Check connectivity with `investor-mcp models test`. Optional AI research can be wrong; verify facts and citations.");
         Ok(status)
     }
 

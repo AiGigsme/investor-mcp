@@ -197,7 +197,7 @@ local app. Each has its own dashboard page and its own CLI/MCP entry point:
 
 ---
 
-## Optional AI research: Muse 1.1, xAI, Perplexity
+## Optional AI research: Muse 1.1, xAI, Perplexity, OpenCode Go
 
 The 7 Plays, review, dashboard and paper trading need **no AI keys**. When you want model
 research on the seven plays or want to ask a model for a new strategy, add any of these:
@@ -207,19 +207,21 @@ research on the seven plays or want to ask a model for a new strategy, add any o
 | `muse` | `muse-ember-1.1` (Muse 1.1 / Meta Model API) | `https://api.meta.ai/v1` | `MUSE_API_KEY`, `MODEL_API_KEY`, `META_API_KEY` | model knowledge only |
 | `xai` | `grok-4.20-0309-reasoning` (xAI Grok) | `https://api.x.ai/v1` | `XAI_API_KEY`, `GROK_API_KEY` | model knowledge only — xAI's legacy `search_parameters` Live Search is deprecated (HTTP 410) and not sent |
 | `perplexity` | `fast` (Agent API effort level) | `https://api.perplexity.ai` | `PERPLEXITY_API_KEY` | built-in live web search + citations |
+| `opencode` | `deepseek-v4.1-flash` (DeepSeek V4.1 Flash via OpenCode Go) | `https://opencode.ai/inference/go/openai/v1` | `OPENCODE_API_KEY`, `OPENCODE_GO_API_KEY` | model knowledge only — OpenAI-compatible chat that sends the required `x-opencode-session` header and identifies as `investor-mcp`. Get a personal or service-account API key from the OpenCode Console. OpenCode Go is intended for coding-agent traffic — check its terms before using it for market research |
 
-Aliases accepted: `meta` / `meta-ai` / `muse 1.1` → `muse`; `grok` → `xai`; `pplx` / `sonar` → `perplexity`.
+Aliases accepted: `meta` / `meta-ai` / `muse 1.1` → `muse`; `grok` → `xai`; `pplx` / `sonar` → `perplexity`; `opencode` / `opencode-go` → `opencode`.
 
 ### Add your key once — right inside the app (or CLI)
 
-**Header status dots:** the dashboard buttons show a colored dot — **green** = all live/connected, **yellow** = partial / some issue, **red** = not connected/unavailable (hover for the reason). **Live status** reflects whether all slate plays have live prices; **Robinhood** switches from `Connect Robinhood` (red) to `Robinhood · Connected` (green) with yellow for sign-in pending / token refresh / endpoint issue; **Models & keys** shows `(3/3 ready)` green, `(1–2/3 ready)` yellow, `(0/3 ready)` red, and after **Test all connections** shows live results `(N/3 live)`.
+**Header status dots:** the dashboard buttons show a colored dot — **green** = all live/connected, **yellow** = partial / some issue, **red** = not connected/unavailable (hover for the reason). **Live status** reflects whether all slate plays have live prices; **Robinhood** switches from `Connect Robinhood` (red) to `Robinhood · Connected` (green) with yellow for sign-in pending / token refresh / endpoint issue; **Models & keys** shows `(4/4 ready)` green, some ready yellow, `(0/4 ready)` red, and after **Test all connections** shows live results `(N/4 live)`.
 
-**In the dashboard:** run `investor-mcp dashboard --open`, click **🔑 Models & keys** (it opens automatically when no key is set yet). Each provider has its **own clearly labelled row** — **Muse 1.1 (Meta)** = `muse`, **xAI (Grok)** = `xai`, **Perplexity** = `perplexity` — with its own password field, key-format hint, **Save key**, **Test**, **Test all connections**, **Save model** and **Remove saved** buttons. The modal only reports "Configured · saved on this computer" / "Configured · env:NAME" / "Needs key"; saved keys are never shown again. Saving a key refreshes that row's status; testing shows `✓ Connected — model replied 'OK' in N ms` or the exact failure.
+**In the dashboard:** run `investor-mcp dashboard --open`, click **🔑 Models & keys** (it opens automatically when no key is set yet). Each provider has its **own clearly labelled row** — **Muse 1.1 (Meta)** = `muse`, **xAI (Grok)** = `xai`, **Perplexity** = `perplexity`, **OpenCode Go** = `opencode` — with its own password field, key-format hint, **Save key**, **Test**, **Test all connections**, **Save model** and **Remove saved** buttons. The modal only reports "Configured · saved on this computer" / "Configured · env:NAME" / "Needs key"; saved keys are never shown again. Saving a key refreshes that row's status; testing shows `✓ Connected — model replied 'OK' in N ms` or the exact failure.
 
 **CLI equivalent** (labelled hidden prompt; never printed):
 
 ```bash
 investor-mcp models set-key perplexity      # prompt names the provider, model and key format
+investor-mcp models set-key opencode        # OpenCode Go key; default model deepseek-v4.1-flash
 investor-mcp models set-key xai
 investor-mcp models set-key muse
 investor-mcp models                         # [ready]/[needs key], effective model/base, key source

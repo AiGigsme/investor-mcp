@@ -1,10 +1,12 @@
-//! Optional AI research providers: Muse 1.1 (Meta), xAI (Grok) and Perplexity.
+//! Optional AI research providers: Muse 1.1 (Meta), xAI (Grok), Perplexity and
+//! OpenCode Go (DeepSeek V4.1 Flash and other OpenCode Go models).
 //!
 //! Keys come from environment variables (first match) or from the local
 //! owner-only `$INVESTOR_MCP_HOME/secrets.json` written by
 //! `investor-mcp models set-key <provider>`. Keys are never printed, logged or
-//! returned through MCP. All three providers use OpenAI-compatible
-//! `/chat/completions` endpoints; Perplexity uses its Agent API (`/v1/agent`).
+//! returned through MCP. All providers use OpenAI-compatible
+//! `/chat/completions` endpoints (OpenCode Go adds its required
+//! `x-opencode-session` header); Perplexity uses its Agent API (`/v1/agent`).
 
 use crate::config::Config;
 use crate::http::HttpClient;
@@ -14,7 +16,8 @@ use std::collections::{BTreeMap, HashSet};
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::sync::OnceLock;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 #[derive(Clone, Copy, Debug)]
 pub struct ProviderSpec {
@@ -59,6 +62,16 @@ pub const PROVIDERS: &[ProviderSpec] = &[
         default_model: "fast",
         web: "Live web search with citations (Perplexity Agent API). Model setting is an effort level: fast, low, medium, high, xhigh, ultra",
     },
+    ProviderSpec {
+        id: "opencode",
+        name: "OpenCode Go",
+        base_url: "https://opencode.ai/inference/go/openai/v1",
+        key_envs: &["OPENCODE_API_KEY", "OPENCODE_GO_API_KEY"],
+        base_env: "INVESTOR_OPENCODE_BASE",
+        model_env: "INVESTOR_OPENCODE_MODEL",
+        default_model: "deepseek-v4.1-flash",
+        web: "Model knowledge only (OpenAI-compatible chat; sends the required x-opencode-session header). OpenCode Go is intended for coding-agent traffic — check its terms before using it for market research.",
+    },
 ];
 
 pub fn normalize_provider(raw: &str) -> Option<&'static str> {
@@ -67,6 +80,9 @@ pub fn normalize_provider(raw: &str) -> Option<&'static str> {
         | "muse-ember-1.1" | "muse 1.1" => Some("muse"),
         "xai" | "x-ai" | "grok" | "x" | "grok-4" => Some("xai"),
         "perplexity" | "pplx" | "sonar" | "perplexity-ai" => Some("perplexity"),
+        "opencode" | "opencode-go" | "opencode go" | "opencode_go" | "opencodego" | "oc-go" => {
+            Some("opencode")
+        }
         _ => None,
     }
 }
@@ -209,6 +225,7 @@ pub fn key_hint(spec: &ProviderSpec) -> &'static str {
         "xai" => "xAI keys usually start with `xai-` (not pplx- and not a Muse key).",
         "perplexity" => "Perplexity keys usually start with `pplx-` (not xai- and not a Muse key).",
         "muse" => "Meta Model API key for Muse 1.1 (muse-ember-1.1) — not an xAI (xai-...) or Perplexity (pplx-...) key.",
+        "opencode" => "OpenCode Go API key from the OpenCode Console (personal API key or service-account key; env OPENCODE_API_KEY) — not an xAI (xai-...) or Perplexity (pplx-...) key. Default model: deepseek-v4.1-flash.",
         _ => "Paste the provider's API key.",
     }
 }
@@ -251,7 +268,7 @@ pub fn status(cfg: &Config) -> Value {
         "secrets_file": secrets_path(cfg).display().to_string(),
         "secrets_file_exists": secrets_path(cfg).exists(),
         "models_file": models_path(cfg).display().to_string(),
-        "how_to_add_key": "investor-mcp models set-key <muse|xai|perplexity>  (or export XAI_API_KEY / PERPLEXITY_API_KEY / MUSE_API_KEY)",
+        "how_to_add_key": "investor-mcp models set-key <muse|xai|perplexity|opencode>  (or export XAI_API_KEY / PERPLEXITY_API_KEY / MUSE_API_KEY / OPENCODE_API_KEY)",
         "precedence": "environment variables override stored secrets and model/base settings; stored secrets are owner-only (0600) under INVESTOR_MCP_HOME",
         "note": "API keys are never shown, logged or returned. AI answers are optional research input and can be wrong; verify facts and citations.",
     })
@@ -547,8 +564,23 @@ fn parse_agent_response(val: &Value) -> (String, Vec<String>, Option<String>) {
     (text, urls, val["status"].as_str().map(|s| s.to_string()))
 }
 
+/// OpenCode Go asks each client for a stable `x-opencode-session` header so
+/// it can route and cache prompts. One stable id per investor-mcp process is
+/// enough for the short research conversations this app makes.
+fn opencode_session_id() -> &'static str {
+    static SESSION: OnceLock<String> = OnceLock::new();
+    SESSION.get_or_init(|| {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let pid = std::process::id();
+        format!("investor-mcp-{nanos:x}-{pid}")
+    })
+}
+
 /// Send a chat completion to one provider. Perplexity searches the web by
-/// design and returns citations; xAI and Muse use model knowledge only.
+/// design and returns citations; xAI, Muse and OpenCode Go use model knowledge only.
 pub fn chat(
     cfg: &Config,
     provider: &str,
@@ -596,8 +628,16 @@ pub fn chat_recent(
     // live web search by design and returns citations.
     let _ = web;
     let started = Instant::now();
+    let extra_headers: Vec<(String, String)> = if spec.id == "opencode" {
+        vec![(
+            "x-opencode-session".to_string(),
+            opencode_session_id().to_string(),
+        )]
+    } else {
+        Vec::new()
+    };
     let resp = http
-        .post_json_bearer(&url, &key, &payload.to_string())
+        .post_json_bearer_headers(&url, &key, &payload.to_string(), &extra_headers)
         .map_err(|e| format!("{} request failed: {}", spec.name, redact(&e, &key)))?;
     let latency_ms = started.elapsed().as_millis() as u64;
     if !(200..300).contains(&resp.status) {
@@ -741,7 +781,7 @@ pub fn select_providers(
                 .collect();
             if configured.is_empty() {
                 return Err(
-                    "No AI model providers are configured. Add at least one key:\n  investor-mcp models set-key perplexity\n  investor-mcp models set-key xai\n  investor-mcp models set-key muse\n(or export PERPLEXITY_API_KEY / XAI_API_KEY / MUSE_API_KEY) then check with `investor-mcp models`."
+                    "No AI model providers are configured. Add at least one key:\n  investor-mcp models set-key perplexity\n  investor-mcp models set-key xai\n  investor-mcp models set-key muse\n  investor-mcp models set-key opencode\n(or export PERPLEXITY_API_KEY / XAI_API_KEY / MUSE_API_KEY / OPENCODE_API_KEY) then check with `investor-mcp models`."
                         .into(),
                 );
             }
