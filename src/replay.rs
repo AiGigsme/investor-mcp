@@ -108,7 +108,7 @@ impl Series {
                 let w = &self.bars[i - 4..=i];
                 let hi = w.iter().map(|b| b.high).fold(f64::MIN, f64::max);
                 let lo = w.iter().map(|b| b.low).fold(f64::MAX, f64::min);
-                (hi > lo).then(|| (c - lo) / (hi - lo))
+                (hi > lo).then_some((c - lo) / (hi - lo))
             }
             "avg_range_20d" => last20(&|b| b.high - b.low),
             "dollar_volume_m" => last20(&|b| b.close * b.volume / 1e6),
@@ -197,6 +197,17 @@ enum Exit {
 /// One position at a time, like a real account. `trials` is how many plans were
 /// compared to find this one: the bar for "SUPPORTIVE" rises with it.
 pub fn replay(s: &Series, plan: &Bracket, when: &[Condition], trials: usize) -> Evidence {
+    replay_on(s, plan, |i| s.matches(i, when), trials)
+}
+
+/// [`replay`] for signals that are not knowledge-map conditions, such as the
+/// day-by-day output of a slate strategy's own classifier.
+pub fn replay_on(
+    s: &Series,
+    plan: &Bracket,
+    signal: impl Fn(usize) -> bool,
+    trials: usize,
+) -> Evidence {
     let n = s.bars.len();
     // Same warm-up for filtered and unfiltered runs, so they stay comparable.
     let start = 200.min(n / 3).max(20);
@@ -206,7 +217,7 @@ pub fn replay(s: &Series, plan: &Bracket, when: &[Condition], trials: usize) -> 
     let mut i = start;
     while i + plan.hold < n {
         let atr = match s.atr[i] {
-            Some(a) if a > 0.0 && s.matches(i, when) => a,
+            Some(a) if a > 0.0 && signal(i) => a,
             _ => {
                 i += 1;
                 continue;
@@ -423,6 +434,35 @@ mod tests {
             supportive += usize::from(e.label == "SUPPORTIVE");
         }
         assert!(supportive <= 1, "{supportive} of 40 random walks");
+    }
+
+    #[test]
+    fn a_real_edge_is_recognised_and_belongs_to_the_setup() {
+        // Noise, except that every tenth day is followed by a steady climb.
+        let mut x: u64 = 777;
+        let mut c = 100.0;
+        let bars: Vec<Bar> = (0..1200)
+            .map(|i| {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                let noise = (x % 2001) as f64 / 1000.0 - 1.0;
+                let lift = if i % 10 == 1 || i % 10 == 2 {
+                    0.9
+                } else {
+                    -0.2
+                };
+                let o = c;
+                c += noise + lift;
+                bar(i, o, o.max(c) + 0.3, o.min(c) - 0.3, c)
+            })
+            .collect();
+        let s = Series::new(bars, &Backdrop::new());
+        let p = plan(Setup::Limit, 0.2, 1.0, 1.0, 2);
+        let on_setup = replay_on(&s, &p, |i| i % 10 == 0, 100);
+        let any_day = replay(&s, &p, &[], 1);
+        assert_eq!(on_setup.label, "SUPPORTIVE", "{on_setup:?}");
+        assert!(on_setup.avg_r > any_day.avg_r);
     }
 
     #[test]

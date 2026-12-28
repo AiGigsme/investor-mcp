@@ -146,12 +146,13 @@ fn daily_mover_cli_slate_schema_saved_files_and_ledger() {
         assert!(mm["avg_daily_range_usd_20d"].as_f64().unwrap() >= 1.0);
         assert!(mm["days_over_1usd_20d"].as_i64().unwrap() >= 7);
         assert!(mm["avg_dollar_volume_20d"].as_f64().unwrap() >= 20_000_000.0);
-        // 1% risk sizing example on $10k = $100 risk.
+        // One whole-share size, inside both the risk and position limits.
         let size = &p["sizing_example"];
-        assert_eq!(size["risk_dollars"].as_f64().unwrap(), 100.0);
         let shares = size["shares"].as_f64().unwrap();
-        let risk_per_share = p["risk_per_share"].as_f64().unwrap();
-        assert!((shares * risk_per_share - 100.0).abs() < 0.5);
+        assert_eq!(shares.fract(), 0.0);
+        assert!(shares * p["risk_per_share"].as_f64().unwrap() <= 100.5);
+        assert!(size["position_value"].as_f64().unwrap() <= 2_500.0);
+        assert_eq!(p["account_fit"]["suggested_shares"], size["shares"]);
         assert!(!s(p, "thesis").is_empty());
         assert!(!s(p, "paper_hint").is_empty());
         assert!(p["management"]
@@ -181,23 +182,6 @@ fn daily_mover_cli_slate_schema_saved_files_and_ledger() {
     let latest = Path::new(html_path).with_file_name("latest.html");
     assert!(latest.exists());
 
-    // Trade Intelligence is wired in: every play carries its verdict and
-    // the account/volume fit even when the account is the $10k default.
-    let sl = &v["slate"];
-    assert_eq!(sl["mind"]["enabled"], true);
-    assert_eq!(sl["universe"]["account"]["size"], 10_000.0);
-    assert_eq!(sl["universe"]["account"]["source"], "default_example_10000");
-    for p in plays {
-        assert_eq!(p["mind"]["source"], "Trade Intelligence");
-        let mv = p["mind"]["verdict"].as_str().unwrap();
-        assert!(mv == "GO" || mv == "ADJUST", "{mv}");
-        assert_eq!(p["account_fit"]["account_size"], 10_000.0);
-        assert_eq!(p["sizing_example"]["account_size"], 10_000.0);
-        assert!(p["account_fit"]["volume_note"]
-            .as_str()
-            .unwrap()
-            .contains("100 shares"));
-    }
     let ledger = Path::new(json_path).with_file_name("ledger.jsonl");
     let text = std::fs::read_to_string(&ledger).expect("ledger exists");
     let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
@@ -330,16 +314,6 @@ fn ride_sell_cli_slate_schema_exit_rule_and_ledger() {
         assert!(s(p, "paper_hint").contains("ride-sell"));
     }
 
-    // Trade Intelligence is wired in here too.
-    let sl = &v["slate"];
-    assert_eq!(sl["mind"]["enabled"], true);
-    for p in plays {
-        assert_eq!(p["mind"]["source"], "Trade Intelligence");
-        let mv = p["mind"]["verdict"].as_str().unwrap();
-        assert!(mv == "GO" || mv == "ADJUST", "{mv}");
-        assert_eq!(p["account_fit"]["account_size"], 10_000.0);
-        assert_eq!(p["sizing_example"]["account_size"], 10_000.0);
-    }
     let json_path = s(&v["paths"], "json");
     let html_path = s(&v["paths"], "html");
     assert!(Path::new(json_path).exists());

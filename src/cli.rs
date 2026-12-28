@@ -270,6 +270,9 @@ fn print_playbook_text(b: &PlaybookBundle) {
         rv["as_of_et"].as_str().unwrap_or("")
     );
     println!("Summary: {}", rv["summary"].as_str().unwrap_or("—"));
+    if let Some(m) = pb["mind"]["summary"].as_str().filter(|m| !m.is_empty()) {
+        println!("{m}");
+    }
     if let Some(r) = &b.research {
         let models = r["models"].as_array().cloned().unwrap_or_default();
         let ok = models
@@ -359,7 +362,7 @@ fn print_playbook_text(b: &PlaybookBundle) {
                 p["reward_risk_t2"].as_f64().unwrap_or(0.0),
             );
             println!(
-                "     Size:    {:.2} sh ≈ ${:.2} (1% risk = ${:.0} on a ${:.0} account)  ·  exit by {} 15:30 ET",
+                "     Size:    {:.0} sh ≈ ${:.2} (${:.2} at risk on a ${:.0} account)  ·  exit by {} 15:30 ET",
                 p["sizing_example"]["shares"].as_f64().unwrap_or(0.0),
                 p["sizing_example"]["position_value"].as_f64().unwrap_or(0.0),
                 p["sizing_example"]["risk_dollars"].as_f64().unwrap_or(0.0),

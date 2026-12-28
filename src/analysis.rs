@@ -72,6 +72,26 @@ fn opt_num(v: Option<f64>, digits: i32) -> Value {
     }
 }
 
+/// The snapshot as it stood at the close of `bars[i]`, from the same year of
+/// data the live scan uses. Lets a strategy's rules be run on past days.
+pub fn analysis_on_day(symbol: &str, bars: &[Bar], i: usize) -> Option<Value> {
+    let window = &bars[(i + 1).saturating_sub(252)..=i];
+    let previous = if i > 0 { bars[i - 1].close } else { 0.0 };
+    let quote = Quote {
+        symbol: symbol.to_string(),
+        price: bars[i].close,
+        bid: 0.0,
+        ask: 0.0,
+        previous_close: previous,
+        extended_hours_price: None,
+        updated_at: String::new(),
+        venue_trade_time: None,
+        trading_halted: false,
+        has_traded: true,
+    };
+    build_stock_analysis(symbol, &quote, window, None, "").ok()
+}
+
 /// Build a full technical + fundamentals snapshot for one symbol.
 pub fn build_stock_analysis(
     symbol: &str,

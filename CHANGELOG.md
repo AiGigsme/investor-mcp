@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.8.3 — 2026-12-28
+
+**Slates now show only plays that earned their place, so expect fewer than seven.**
+
+- History is replayed on past days when the stock showed the *same setup*, found by running the
+  strategy's own rules day by day. Before, it replayed buying on any day, which mostly rewarded
+  stocks that had been rising. Ride & Sell tests the run-up pattern, not earnings timing.
+- Plays that lost money, have no matching history, or could not be checked are rejected. They no
+  longer return to fill empty slots. All three strategies now replace rejections, from up to 40
+  candidates, and list the reason for each one.
+- Grades come from the review: B needs a clean pass and a setup that beat buying on any random
+  day, A also needs history better than luck (the bar rises with the number of candidates), C is
+  the rest. The bonus for cheap shares is gone.
+- Each card shows one whole-share size, inside both the 1% risk and 25% position limits, and
+  states the target as a percentage. A $1 move means nothing without the share price.
+- The account price limit now also applies to Daily Mover and Ride & Sell.
+- AI research runs only on candidates that pass the free checks.
+- The shadow ledger records new picks after a same-day refresh instead of dropping them.
+
 ## 0.8.2 — 2026-12-28
 
 **OpenCode Go provider + DeepSeek V4.1 Flash** (`opencode`, default model
