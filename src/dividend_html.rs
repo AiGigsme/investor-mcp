@@ -51,7 +51,7 @@ pub fn render(dashboard: bool) -> String {
     <h2>Your dividend bank</h2>
     <p class="db-sub">Positions in the top 20 that you hold in your connected Robinhood account are <b>prefilled automatically</b> from read-only Robinhood MCP positions (exact shares and market value) — click <b>↻ Refresh dividends</b> to re-sync after trades. For accounts not held in Robinhood, enter <b>shares owned</b> (preferred, exact starting point) or <b>dollars invested</b> using the unit selector on each card, then click Save. Estimates use trailing 12-month distributions and the latest reference price; they are not forecasts.</p>
     <div id="db-bank"></div>
-    <h3>Monthly payout calendar</h3>
+    <h3>Monthly payout calendar (expected, smoothed by payout schedule)</h3>
     <div id="db-calendar"></div>
     <h3>Snowball projection (DRIP)</h3>
     <div id="db-projection"></div>
@@ -71,7 +71,7 @@ pub fn render(dashboard: bool) -> String {
 
   <div class="db-card">
     <h2>How this estimates income</h2>
-    <p class="db-note">Income per account = dollars invested × trailing yield (12-month distributions ÷ latest price). The monthly calendar spreads each account's trailing distributions over the months it actually paid in the past 12 months. The snowball projection reinvests dividends monthly at the same trailing yield (fractional DRIP assumed) and splits any monthly contribution pro-rata across current holdings; it assumes flat prices and constant distributions. If DRIP is off, dividends collect as cash and do not compound. All data comes from public Yahoo Finance chart dividends; some accounts may be unavailable or delayed. This is research/education, not investment, tax or legal advice. Keep emergency cash in an insured credit-union account.</p>
+    <p class="db-note">Income per account = dollars invested × trailing yield (12-month distributions ÷ latest price). The monthly calendar spreads each account's trailing annual distribution evenly across its normalized forward payout months (monthly payers: all 12 months; quarterly payers: their quarter-end months), so year-end double ex-dates or holiday shifts do not create a fake double month. The snowball projection reinvests dividends monthly at the same trailing yield (fractional DRIP assumed) and splits any monthly contribution pro-rata across current holdings; it assumes flat prices and constant distributions. If DRIP is off, dividends collect as cash and do not compound. All data comes from public Yahoo Finance chart dividends; some accounts may be unavailable or delayed. This is research/education, not investment, tax or legal advice. Keep emergency cash in an insured credit-union account.</p>
   </div>
 </section>
 "#

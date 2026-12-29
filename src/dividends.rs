@@ -396,6 +396,7 @@ struct LiveAccount {
     ttm_dps: f64,
     yield_rate: f64,
     payout_months: Vec<u32>,
+    schedule_months: Vec<u32>,
     month_amounts: [f64; 12],
     last_ex_date: String,
     last_amount: f64,
@@ -421,7 +422,7 @@ impl LiveAccount {
         } else {
             self.meta.cadence
         };
-        let next_month = next_expected_month(&self.payout_months, now_unix());
+        let next_month = next_expected_month(&self.schedule_months, now_unix());
         json!({
             "rank": self.meta.rank,
             "ticker": self.meta.ticker,
@@ -440,8 +441,9 @@ impl LiveAccount {
             "ttm_dividend": round_to(self.ttm_dps, 4),
             "trailing_yield_pct": round_to(self.yield_rate * 100.0, 2),
             "income_per_1000": round_to(self.yield_rate * 1000.0, 2),
-            "payout_months": self.payout_months,
-            "payout_month_labels": self.payout_months.iter().map(|m| MONTH_LABELS[(*m - 1) as usize]).collect::<Vec<_>>(),
+            "payout_months": self.schedule_months,
+            "payout_month_labels": self.schedule_months.iter().map(|m| MONTH_LABELS[(*m - 1) as usize]).collect::<Vec<_>>(),
+            "observed_payout_months": self.payout_months,
             "observed_payments_12m": self.observed_payments,
             "estimate_basis": self.estimate_basis,
             "last_ex_date": self.last_ex_date,
@@ -492,6 +494,7 @@ fn fetch_live(
         ttm_dps: 0.0,
         yield_rate: 0.0,
         payout_months: Vec::new(),
+        schedule_months: (1..=12).collect(),
         month_amounts: [0.0; 12],
         last_ex_date: String::new(),
         last_amount: 0.0,
@@ -589,6 +592,28 @@ fn fetch_live(
     months.sort_unstable();
     months.dedup();
     out.payout_months = months;
+    // Normalized forward payout schedule used for the calendar and displayed
+    // month chips: monthly payers -> all 12 months (avoid double-counting
+    // year-end/catch-up ex-dates or holiday shifts); quarterly -> the latest
+    // observed quarter-end months.
+    out.schedule_months = if meta.cadence == "monthly" || out.payout_months.len() >= 10 {
+        (1..=12).collect()
+    } else {
+        let mut ms: Vec<u32> = events
+            .iter()
+            .rev()
+            .take(4)
+            .map(|(ts, _)| ts_month(*ts))
+            .filter(|m| (1..=12).contains(m))
+            .collect();
+        ms.sort_unstable();
+        ms.dedup();
+        if ms.is_empty() {
+            out.payout_months.clone()
+        } else {
+            ms
+        }
+    };
     if let Some((ts, amount)) = events.last() {
         out.last_ex_date = ts_date(*ts);
         out.last_amount = *amount;
@@ -929,9 +954,17 @@ fn bank_calc(
         let inc = *amount * yr;
         total_invested += *amount;
         annual_income += inc;
-        if a.ttm_dps > 0.0 {
-            for m in 0..12 {
-                calendar[m] += inc * (a.month_amounts[m] / a.ttm_dps);
+        let schedule = if a.schedule_months.is_empty() {
+            &a.payout_months
+        } else {
+            &a.schedule_months
+        };
+        if !schedule.is_empty() {
+            let share = inc / schedule.len() as f64;
+            for m in schedule {
+                if (1..=12).contains(m) {
+                    calendar[(*m - 1) as usize] += share;
+                }
             }
         } else {
             for x in calendar.iter_mut() {
@@ -951,9 +984,9 @@ fn bank_calc(
             "trailing_yield_pct": round_to(yr * 100.0, 2),
             "annual_income": round_to(inc, 2),
             "monthly_average_income": round_to(inc / 12.0, 2),
-            "payout_months": a.payout_months,
-            "payout_month_labels": a.payout_months.iter().map(|m| MONTH_LABELS[(*m - 1) as usize]).collect::<Vec<_>>(),
-            "next_expected_month": next_expected_month(&a.payout_months, now_unix()).0,
+            "payout_months": a.schedule_months,
+            "payout_month_labels": a.schedule_months.iter().map(|m| MONTH_LABELS[(*m - 1) as usize]).collect::<Vec<_>>(),
+            "next_expected_month": next_expected_month(&a.schedule_months, now_unix()).0,
             "source": if rb.is_some() { "robinhood" } else { "manual" },
         });
         let shares_now = if let Some(r) = rb {
@@ -1400,6 +1433,11 @@ mod tests {
             ttm_dps: ttm,
             yield_rate: ttm / price,
             payout_months: months.to_vec(),
+            schedule_months: if months.len() >= 10 {
+                (1..=12).collect()
+            } else {
+                months.to_vec()
+            },
             month_amounts,
             last_ex_date: "2026-12-01".into(),
             last_amount: each,
@@ -1473,6 +1511,33 @@ mod tests {
             p6["value"].as_f64().unwrap(),
             2000.0 + p6["dividends_collected"].as_f64().unwrap()
         );
+    }
+
+    #[test]
+    fn monthly_calendar_smooths_missing_or_double_months() {
+        let live = vec![live_fixture(
+            "JEPQ",
+            50.0,
+            6.0,
+            &[2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
+        )];
+        let mut holdings = HashMap::new();
+        holdings.insert("JEPQ".to_string(), 500.0);
+        let bank = bank_calc(
+            &live,
+            &holdings,
+            0.0,
+            true,
+            &serde_json::Map::new(),
+            &BTreeMap::new(),
+        );
+        // $500 x 12% = $60/year -> $5/month, evenly across all 12 months
+        // (January is not zero and December is not doubled).
+        let cal = bank["monthly_calendar"].as_array().unwrap();
+        assert_eq!(cal.len(), 12);
+        for m in cal {
+            assert!((m["amount"].as_f64().unwrap() - 5.0).abs() < 0.01, "{m}");
+        }
     }
 
     #[test]

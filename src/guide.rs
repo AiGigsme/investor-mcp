@@ -105,7 +105,7 @@ example, management plan, hard exit) and one shadow-performance ledger:
 - **Dividend Bank** (dashboard `/dividends`, API `/api/dividends`): top 20 curated
   dividend accounts (dividend ETFs, JEPI/JEPQ options-income ETFs, REITs/BDC, defensive
   stocks) with live trailing distributions/yields from Yahoo Finance, payout-month
-  calendar, ROC risk + lifecycle health estimate per account (Healthy/Watch/Caution from trailing yield vs 1y total return and 1–5y price trend, labelled estimate not tax ROC), holdings entered as exact shares or dollars (owner-only `dividend_bank.json`), per-card
+  calendar (normalized to forward payout schedule: monthly payers all 12 months, quarterly payers latest quarter months), ROC risk + lifecycle health estimate per account (Healthy/Watch/Caution from trailing yield vs 1y total return and 1–5y price trend, labelled estimate not tax ROC), holdings entered as exact shares or dollars (owner-only `dividend_bank.json`), per-card
   shares + DRIP snowball projection (average monthly share growth, shares after 12
   months, annual income after 12 months, 6/12/24-month values/cash) and bank-level
   6/12/24-month DRIP projection, starter simulator and payout/selling/tax restrictions.

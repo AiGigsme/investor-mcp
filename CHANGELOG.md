@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.11.6 — 2026-12-29
+
+- **Fixed distorted December payout-calendar month**: the calendar used raw
+  trailing ex-date months, so a monthly payer with two December ex-dates in the
+  trailing window (e.g., JEPQ Dec 31, 2025 + Dec 1, 2026) and none in January showed a
+  huge fake December (two payouts) and a tiny January (only QYLD). Monthly payers are
+  now normalized to all 12 forward months (annual trailing distribution ÷ 12) and
+  quarterly payers to their latest 4 quarter-end months, so the calendar is smooth and
+  sums to the annual estimate. Displayed payout-month chips / next expected month also
+  use the normalized schedule (JEPQ now shows all 12 months and next expected **Jan**).
+  Tests: 135 unit + 42 integration (177 total); new
+  `monthly_calendar_smooths_missing_or_double_months`. Live QYLD+JEPQ calendar now
+  ~$4,097/mo each month instead of $32 Jan / $8,460 Dec. README/guide/limitations notes
+  on normalized calendar and ROC health estimate updated.
+
 ## 0.11.5 — 2026-12-29
 
 - **ROC & lifecycle health indicator per Dividend Bank card**: every top-20 account now
