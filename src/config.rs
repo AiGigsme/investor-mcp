@@ -16,6 +16,7 @@ pub struct Config {
     pub kalshi_base: String,
     pub stocktwits_base: String,
     pub google_news_base: String,
+    pub yahoo_base: String,
 }
 
 fn env_or(key: &str, default: &str) -> String {
@@ -60,6 +61,7 @@ impl Config {
             kalshi_base: env_or("INVESTOR_KALSHI_BASE", "https://api.elections.kalshi.com"),
             stocktwits_base: env_or("INVESTOR_STOCKTWITS_BASE", "https://api.stocktwits.com"),
             google_news_base: env_or("INVESTOR_GOOGLE_NEWS_BASE", "https://news.google.com"),
+            yahoo_base: env_or("INVESTOR_YAHOO_BASE", "https://query1.finance.yahoo.com"),
         }
     }
 

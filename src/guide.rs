@@ -102,10 +102,17 @@ example, management plan, hard exit) and one shadow-performance ledger:
   no-entry, entered, open and closed counts, trigger rate, win rate, avg/total R, profit
   factor, best/worst R and hypothetical account P&L at 1% risk per play. This is
   hypothetical simulation of the plans, not your fills and not investment advice.
+- **Dividend Bank** (dashboard `/dividends`, API `/api/dividends`): top 20 curated
+  dividend accounts (dividend ETFs, JEPI/JEPQ options-income ETFs, REITs/BDC, defensive
+  stocks) with live trailing distributions/yields from Yahoo Finance, payout-month
+  calendar, dollars-invested holdings (owner-only `dividend_bank.json`), 6/12/24-month
+  DRIP snowball projection, starter simulator and payout/selling/tax restrictions.
+  Research/tracker only; not a brokerage account and never places orders.
 - Dashboard pages: `/` (7 Plays), `/daily-mover`, `/ride-sell`, `/smalls`, `/mind-move`,
-  `/intelligence` (Check a trade + History + visual guidance + knowledge map), `/summary`
-  and `/robinhood` (approval-gated AI Stock Manager + in-app OAuth), with nav links and a
-  shadow-performance panel on each strategy page.
+  `/intelligence` (Check a trade + History + visual guidance + knowledge map),
+  `/dividends` (Dividend Bank), `/summary` and `/robinhood` (approval-gated AI Stock
+  Manager + in-app OAuth), with nav links and a shadow-performance panel on each
+  strategy page.
 
 ## Dashboard status dots
 Strategy-page header buttons show colored dots: green = all live/connected, yellow =

@@ -12,6 +12,8 @@ pub mod cli;
 pub mod config;
 pub mod daily_mover;
 pub mod dashboard;
+pub mod dividend_html;
+pub mod dividends;
 pub mod guide;
 pub mod history;
 pub mod http;

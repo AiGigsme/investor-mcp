@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.11.0 — 2026-12-29
+
+**New Dividend Bank tracker tab (`/dividends`)** with a curated **top 20 dividend accounts**
+for US brokerage/IRA investors and live trailing dividend data:
+- **Top 20** mix of dividend ETFs (SCHD, VYM, VIG, DGRO, NOBL, HDV, SDY, FDVV, SPHD),
+  monthly options-income ETFs (JEPI, **JEPQ**, DIVO, QYLD with caution), monthly
+  REITs/BDC (O, STAG, MAIN) and defensive dividend stocks (ABBV, JNJ, KO, PG). Live
+  trailing 12-month distributions, trailing yield, **income per $1,000**, payout months,
+  last ex-date, next expected month and per-account risk/tax/restriction notes come
+  from public Yahoo Finance chart dividend events (`INVESTOR_YAHOO_BASE`, default
+  `https://query1.finance.yahoo.com`). If the feed skips calendar months, recent regular
+  payments are annualized by cadence (`estimate_basis`); the tracker works in **dollars
+  invested**, not share-price timing.
+- **Dividend bank tracker**: owner-only local state `~/.investor-mcp/dividend_bank.json`
+  (0600) storing dollar amounts per ticker, monthly contribution and DRIP on/off;
+  summary (invested, projected annual income, average monthly, DRIP), holdings table,
+  12-month **payout calendar** built from trailing payment months and a **6 / 12 / 24-month
+  DRIP snowball projection** (constant price/yield; monthly contribution split pro-rata;
+  DRIP off accumulates dividends as cash).
+- **Starter simulator**: equal-split one-time amount (default $3,000) + optional monthly
+  contribution across checked top-20 tickers, returning starting annual/monthly income,
+  calendar and 6/12/24-month projections without changing saved holdings.
+- **Restrictions**: global + per-account payout/selling/tax rules (own before ex-date;
+  ex-date price adjustment; payable lag; T+1 settlement; selling after ex-date keeps a
+  declared dividend; qualified 60-day holding window; wash-sale 30 days; ROC for
+  options/REIT/BDC distributions; DRIP/fractional broker limits; IRA rules; no lockups;
+  not FDIC/NCUA insured). Visual bars for calendar, badge/notes on cards.
+- **API/UI**: `GET /dividends`, `GET /api/dividends`, `POST /api/dividends/holdings`,
+  `POST /api/dividends/settings`, `POST /api/dividends/simulate`; new **Dividend Bank**
+  nav tab; `dividend.js` loaded via `dividend_html.rs` with `node --check` test and
+  dashboard integration test. Fake server added Yahoo chart dividend fixtures.
+- Tests: 133 unit + 40 integration (173 total). README/guide/CLI env docs updated.
+
 ## 0.10.4 — 2026-12-28
 
 **Documentation, help text and metadata sync** for all features shipped through 0.10.3

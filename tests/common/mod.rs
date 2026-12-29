@@ -106,6 +106,7 @@ impl FakeServer {
             ("INVESTOR_KALSHI_BASE".into(), self.base.clone()),
             ("INVESTOR_STOCKTWITS_BASE".into(), self.base.clone()),
             ("INVESTOR_GOOGLE_NEWS_BASE".into(), self.base.clone()),
+            ("INVESTOR_YAHOO_BASE".into(), self.base.clone()),
             // Off by default here: these fixtures cannot fill a reviewed slate,
             // and tests of the review switch it on.
             ("INVESTOR_TRADE_MIND".into(), "off".into()),
@@ -863,6 +864,63 @@ pub fn market_router(
                 .to_string(),
             );
         }
+        // --- Yahoo Finance chart dividend events (Dividend Bank tracker) ---
+        if method == "GET" && path_only.starts_with("/v8/finance/chart/") {
+            let sym = path_only
+                .strip_prefix("/v8/finance/chart/")
+                .unwrap_or("")
+                .trim_matches('/')
+                .to_ascii_uppercase();
+            let spec: Option<(f64, f64, bool)> = match sym.as_str() {
+                "SCHD" => Some((28.0, 0.25, false)),
+                "VYM" => Some((130.0, 0.70, false)),
+                "VIG" => Some((200.0, 0.95, false)),
+                "DGRO" => Some((65.0, 0.32, false)),
+                "NOBL" => Some((105.0, 0.70, false)),
+                "JEPI" => Some((58.0, 0.48, true)),
+                "JEPQ" => Some((55.0, 0.60, true)),
+                "DIVO" => Some((40.0, 0.20, true)),
+                "SPHD" => Some((48.0, 0.17, true)),
+                "HDV" => Some((115.0, 1.05, false)),
+                "SDY" => Some((140.0, 1.10, false)),
+                "FDVV" => Some((55.0, 0.50, false)),
+                "QYLD" => Some((17.0, 0.17, true)),
+                "O" => Some((60.0, 0.27, true)),
+                "MAIN" => Some((55.0, 0.25, true)),
+                "STAG" => Some((36.0, 0.13, true)),
+                "ABBV" => Some((200.0, 1.65, false)),
+                "JNJ" => Some((160.0, 1.30, false)),
+                "KO" => Some((65.0, 0.52, false)),
+                "PG" => Some((165.0, 1.05, false)),
+                _ => None,
+            };
+            if let Some((price, amount, monthly)) = spec {
+                let now = investor_mcp::util::now_unix() as i64;
+                let step_days: i64 = if monthly { 30 } else { 91 };
+                let count: i64 = if monthly { 18 } else { 8 };
+                let mut divs = serde_json::Map::new();
+                for i in 0..count {
+                    let ts = now - (i * step_days + 3) * 86_400;
+                    divs.insert(
+                        ts.to_string(),
+                        serde_json::json!({"amount": amount, "date": ts}),
+                    );
+                }
+                return FakeReply::json(
+                    200,
+                    serde_json::json!({"chart": {"result": [{
+                        "meta": {"symbol": sym, "regularMarketPrice": price, "currency": "USD"},
+                        "timestamp": [],
+                        "events": {"dividends": divs}
+                    }], "error": null}})
+                    .to_string(),
+                );
+            }
+            return FakeReply::json(
+                404,
+                r#"{"chart":{"result":null,"error":{"code":"Not Found"}}}"#.into(),
+            );
+        }
         // --- Google News RSS ---
         if path_only == "/rss/search" {
             let xml = r#"<?xml version="1.0"?><rss><channel>
@@ -1075,6 +1133,7 @@ pub fn bin_command(env: &[(String, String)]) -> Command {
         "INVESTOR_KALSHI_BASE",
         "INVESTOR_STOCKTWITS_BASE",
         "INVESTOR_GOOGLE_NEWS_BASE",
+        "INVESTOR_YAHOO_BASE",
         "INVESTOR_CACHE_TTL",
         "INVESTOR_HTTP_TIMEOUT",
         "INVESTOR_LLM_TIMEOUT",

@@ -1012,6 +1012,7 @@ pub fn dashboard_links() -> HashMap<String, String> {
     m.insert("smalls".into(), "/smalls".into());
     m.insert("mind_move".into(), "/mind-move".into());
     m.insert("orchestrator".into(), "/intelligence".into());
+    m.insert("dividends".into(), "/dividends".into());
     m.insert("summary".into(), "/summary".into());
     m.insert("robinhood".into(), "/robinhood".into());
     m
@@ -1025,6 +1026,7 @@ pub(crate) fn nav_html(active: &str, links: &HashMap<String, String>) -> String 
         ("smalls", "Smalls"),
         ("mind_move", "Mind Move"),
         ("orchestrator", "Trade Intelligence"),
+        ("dividends", "Dividend Bank"),
         ("summary", "Strategy Summary"),
         ("robinhood", "Robinhood"),
     ];

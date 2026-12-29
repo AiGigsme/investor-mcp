@@ -809,6 +809,50 @@ pub fn serve_dashboard(
                     let html = crate::intelligence_html::render(&crate::knowledge::load(cfg), true);
                     respond(&mut stream, 200, "OK", "text/html; charset=utf-8", &html)
                 }
+                ("GET", "/dividends") => {
+                    let html = crate::dividend_html::render(true);
+                    respond(&mut stream, 200, "OK", "text/html; charset=utf-8", &html)
+                }
+                ("GET", "/api/dividends") => {
+                    let v = crate::dividends::bank_json(cfg, http, now_unix());
+                    respond(&mut stream, 200, "OK", "application/json", &v.to_string())
+                }
+                ("POST", "/api/dividends/holdings") => {
+                    match crate::dividends::set_holding(cfg, http, &body, now_unix()) {
+                        Ok(v) => respond(&mut stream, 200, "OK", "application/json", &v.to_string()),
+                        Err(e) => respond(
+                            &mut stream,
+                            400,
+                            "Bad Request",
+                            "application/json",
+                            &json!({"ok": false, "error": e}).to_string(),
+                        ),
+                    }
+                }
+                ("POST", "/api/dividends/settings") => {
+                    match crate::dividends::set_settings(cfg, http, &body, now_unix()) {
+                        Ok(v) => respond(&mut stream, 200, "OK", "application/json", &v.to_string()),
+                        Err(e) => respond(
+                            &mut stream,
+                            400,
+                            "Bad Request",
+                            "application/json",
+                            &json!({"ok": false, "error": e}).to_string(),
+                        ),
+                    }
+                }
+                ("POST", "/api/dividends/simulate") => {
+                    match crate::dividends::simulate_bank(cfg, http, &body, now_unix()) {
+                        Ok(v) => respond(&mut stream, 200, "OK", "application/json", &v.to_string()),
+                        Err(e) => respond(
+                            &mut stream,
+                            400,
+                            "Bad Request",
+                            "application/json",
+                            &json!({"ok": false, "error": e}).to_string(),
+                        ),
+                    }
+                }
                 ("GET", "/api/knowledge") => {
                     let (status, reason, v) = api_tool(&ctx, "trading_knowledge", "");
                     respond(&mut stream, status, reason, "application/json", &v.to_string())

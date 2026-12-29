@@ -1,0 +1,65 @@
+.db-wrap{display:grid;gap:16px;margin-top:18px}
+.db-card{border:1px solid var(--line);border-radius:18px;background:linear-gradient(180deg,var(--panel2),var(--panel));padding:18px;min-width:0}
+.db-card h2{margin:0 0 4px;font-size:18px;letter-spacing:-.01em}
+.db-card h3{margin:16px 0 8px;font-size:14px}
+.db-sub{margin:0 0 12px;color:#b8c7e0;font-size:13.5px;max-width:80ch}
+.db-summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}
+.db-stat{border:1px solid var(--line);border-radius:14px;padding:11px 13px;background:rgba(7,11,20,.35)}
+.db-stat .k{font-size:10.5px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);font-weight:800}
+.db-stat .v{font-size:22px;font-weight:850;margin-top:3px;font-variant-numeric:tabular-nums}
+.db-stat .v.green{color:var(--green)}.db-stat .v.blue{color:var(--blue)}.db-stat .v.amber{color:var(--amber)}
+.db-stat .s{font-size:11px;color:var(--muted);margin-top:2px}
+.db-form{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;margin:10px 0}
+.db-form label{display:flex;flex-direction:column;gap:4px;font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);font-weight:800}
+.db-form input[type=number],.db-form input[type=text]{width:130px;background:#0a1120;border:1px solid rgba(148,163,184,.3);border-radius:9px;padding:8px 10px;color:var(--text);font:inherit;font-size:14px}
+.db-form input[type=checkbox]{width:17px;height:17px;accent-color:var(--green)}
+.db-form .db-check{flex-direction:row;align-items:center;gap:7px;font-size:12px;text-transform:none;letter-spacing:0;color:#d2def1;padding-bottom:7px}
+.db-form button{font-size:13.5px;padding:9px 15px}
+.db-msg{font-size:13px;color:#c6d4ea;padding-bottom:6px}.db-msg.err{color:var(--red)}
+.db-error{border:1px solid rgba(248,113,113,.55);background:rgba(248,113,113,.09);color:#fecaca;border-radius:12px;padding:10px 13px;font-size:13px}
+.db-error[hidden]{display:none}
+.db-account-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px}
+.db-acct{border:1px solid var(--line);border-radius:15px;background:rgba(7,11,20,.36);padding:12px 13px;min-width:0;display:flex;flex-direction:column;gap:7px}
+.db-acct.owned{border-color:rgba(52,211,153,.45);background:rgba(52,211,153,.05)}
+.db-acct-head{display:flex;gap:7px;align-items:center;flex-wrap:wrap}
+.db-rank{font-size:10px;font-weight:850;color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:1px 6px}
+.db-ticker{font-size:16px;font-weight:900;letter-spacing:.01em}
+.db-name{font-size:12px;color:#c6d4ea;flex:1;min-width:120px}
+.db-badge{font-size:10px;text-transform:uppercase;letter-spacing:.04em;font-weight:800;border:1px solid var(--line);border-radius:999px;padding:1px 7px;color:#c6d4ea}
+.db-badge.monthly{color:var(--blue);border-color:rgba(96,165,250,.5)}
+.db-badge.quarterly{color:var(--violet);border-color:rgba(167,139,250,.5)}
+.db-badge.income{color:var(--amber);border-color:rgba(251,191,36,.5)}
+.db-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(92px,1fr));gap:6px}
+.db-metric{border:1px solid var(--line);border-radius:9px;padding:5px 7px;background:rgba(7,11,20,.32)}
+.db-metric .k{font-size:9px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);font-weight:800}
+.db-metric .v{font-size:13px;font-weight:800;font-variant-numeric:tabular-nums;margin-top:1px}
+.db-metric .v.green{color:var(--green)}
+.db-desc{font-size:12px;color:#d2def1;line-height:1.45}
+.db-note{font-size:11.5px;color:#b8c7e0;line-height:1.45}
+.db-note b{color:#e8effc}
+.db-months{display:flex;gap:3px;flex-wrap:wrap}
+.db-month{font-size:9.5px;font-weight:800;border:1px solid var(--line);border-radius:5px;padding:1px 4px;color:var(--muted);background:rgba(7,11,20,.3)}
+.db-month.pay{color:var(--green);border-color:rgba(52,211,153,.5);background:rgba(52,211,153,.09)}
+.db-restrict{list-style:none;margin:0;padding:0;font-size:11px;color:#c6d4ea;line-height:1.4}
+.db-restrict li{padding-left:14px;position:relative}
+.db-restrict li:before{content:"•";position:absolute;left:2px;color:var(--amber);font-weight:900}
+.db-own{display:flex;gap:7px;align-items:center;flex-wrap:wrap;margin-top:2px}
+.db-own input{width:105px;background:#0a1120;border:1px solid rgba(148,163,184,.3);border-radius:8px;padding:6px 8px;color:var(--text);font:inherit;font-size:13px}
+.db-own button{font-size:11.5px;padding:6px 10px}
+.db-own label{font-size:10.5px;color:var(--muted);display:flex;gap:4px;align-items:center}
+.db-table{width:100%;border-collapse:collapse;font-size:12.5px;font-variant-numeric:tabular-nums}
+.db-table th{text-align:left;color:var(--muted);font-size:9.5px;text-transform:uppercase;letter-spacing:.06em;padding:5px 6px;border-bottom:1px solid var(--line);font-weight:800}
+.db-table td{padding:7px 6px;border-bottom:1px dashed rgba(148,163,184,.16);vertical-align:top}
+.db-table td.num{text-align:right}
+.db-cal{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:6px;align-items:end;margin-top:8px}
+.db-cal-col{display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:3px;min-width:0}
+.db-cal-bar{width:100%;max-width:42px;border-radius:6px 6px 2px 2px;background:linear-gradient(180deg,var(--green),rgba(52,211,153,.25));min-height:3px}
+.db-cal-label{font-size:9px;color:var(--muted);font-weight:800;text-transform:uppercase}
+.db-cal-amt{font-size:9px;color:#d2def1;font-variant-numeric:tabular-nums;white-space:nowrap}
+.db-restrictions{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:9px}
+.db-rule{border:1px solid var(--line);border-radius:11px;padding:9px 11px;background:rgba(7,11,20,.32)}
+.db-rule b{display:block;font-size:12px;margin-bottom:2px}
+.db-rule span{font-size:12px;color:#c6d4ea;line-height:1.45}
+.db-empty{border:1px dashed var(--line);border-radius:11px;padding:10px 12px;color:var(--muted);font-size:12.5px;background:rgba(7,11,20,.25)}
+.db-sim-result{border:1px solid rgba(52,211,153,.35);border-radius:12px;padding:11px 13px;background:rgba(52,211,153,.05);margin-top:10px}
+@media(max-width:760px){.db-cal{grid-template-columns:repeat(6,1fr)}.db-form input[type=number],.db-form input[type=text]{width:110px}}

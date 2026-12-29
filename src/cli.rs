@@ -104,6 +104,7 @@ ENVIRONMENT:
     INVESTOR_ROBINHOOD_MCP_URL Default https://agent.robinhood.com/mcp/trading
     INVESTOR_GAMMA_BASE / INVESTOR_CLOB_BASE / INVESTOR_KALSHI_BASE
     INVESTOR_STOCKTWITS_BASE / INVESTOR_GOOGLE_NEWS_BASE   (mostly for testing)
+    INVESTOR_YAHOO_BASE       Dividend Bank chart-dividend source (default Yahoo Finance)
     XAI_API_KEY / PERPLEXITY_API_KEY / MUSE_API_KEY (or MODEL_API_KEY) / OPENCODE_API_KEY (or OPENCODE_GO_API_KEY)
                                              optional AI keys; env wins over secrets.json
     INVESTOR_XAI_MODEL / INVESTOR_PERPLEXITY_MODEL / INVESTOR_MUSE_MODEL / INVESTOR_OPENCODE_MODEL

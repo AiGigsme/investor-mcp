@@ -1210,6 +1210,7 @@ mod tests {
             kalshi_base: "http://127.0.0.1:1".into(),
             stocktwits_base: "http://127.0.0.1:1".into(),
             google_news_base: "http://127.0.0.1:1".into(),
+            yahoo_base: "http://127.0.0.1:1".into(),
         };
         let slate = json!({
             "session_date": "2026-12-28",
