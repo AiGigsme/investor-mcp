@@ -576,7 +576,10 @@ pub fn dividend_state_path(cfg: &Config) -> PathBuf {
 
 #[derive(Clone)]
 struct BankState {
+    /// Manual holdings entered as dollar amounts.
     holdings: BTreeMap<String, f64>,
+    /// Manual holdings entered as share counts (exact starting shares).
+    shares: BTreeMap<String, f64>,
     monthly_contribution: f64,
     drip: bool,
     updated_at: Option<String>,
@@ -586,6 +589,7 @@ impl Default for BankState {
     fn default() -> Self {
         Self {
             holdings: BTreeMap::new(),
+            shares: BTreeMap::new(),
             monthly_contribution: 0.0,
             drip: true,
             updated_at: None,
@@ -597,6 +601,7 @@ impl BankState {
     fn to_json(&self) -> Value {
         json!({
             "holdings": self.holdings,
+            "shares": self.shares,
             "monthly_contribution": round_to(self.monthly_contribution, 2),
             "drip": self.drip,
             "updated_at": self.updated_at,
@@ -618,6 +623,16 @@ fn read_state(cfg: &Config) -> BankState {
             let amount = val.as_f64().unwrap_or(0.0);
             if account_by_ticker(&sym).is_some() && amount.is_finite() && amount > 0.0 {
                 st.holdings.insert(sym, round_to(amount, 2));
+            }
+        }
+    }
+    if let Some(obj) = v["shares"].as_object() {
+        for (k, val) in obj {
+            let sym = k.trim().to_ascii_uppercase();
+            let sh = val.as_f64().unwrap_or(0.0);
+            if account_by_ticker(&sym).is_some() && sh.is_finite() && sh > 0.0 {
+                st.shares.insert(sym.clone(), round_to(sh, 6));
+                st.holdings.remove(&sym);
             }
         }
     }
@@ -776,6 +791,7 @@ fn bank_calc(
     monthly_contribution: f64,
     drip: bool,
     robinhood_holdings: &serde_json::Map<String, Value>,
+    manual_shares: &BTreeMap<String, f64>,
 ) -> Value {
     let by_ticker: HashMap<&str, &LiveAccount> = live.iter().map(|a| (a.meta.ticker, a)).collect();
     let mut holdings_summary: Vec<Value> = Vec::new();
@@ -835,6 +851,9 @@ fn bank_calc(
             } else {
                 0.0
             })
+        } else if let Some(sh) = manual_shares.get(ticker) {
+            row["manual_shares"] = json!(round_to(*sh, 6));
+            *sh
         } else if a.price > 0.0 {
             *amount / a.price
         } else {
@@ -993,6 +1012,13 @@ pub fn bank_json(cfg: &Config, http: &HttpClient, now: f64) -> Value {
     let st = read_state(cfg);
     let robinhood = synced_robinhood_holdings(cfg, http);
     let mut effective = holdings_map(&st);
+    for (ticker, shares) in &st.shares {
+        if let Some(a) = live.iter().find(|a| a.meta.ticker == ticker.as_str()) {
+            if a.price > 0.0 {
+                effective.insert(ticker.clone(), shares * a.price);
+            }
+        }
+    }
     let empty_map = serde_json::Map::new();
     let rb_map = robinhood["holdings"].as_object().unwrap_or(&empty_map);
     for (ticker, v) in rb_map {
@@ -1001,7 +1027,14 @@ pub fn bank_json(cfg: &Config, http: &HttpClient, now: f64) -> Value {
             effective.insert(ticker.clone(), mv);
         }
     }
-    let bank = bank_calc(&live, &effective, st.monthly_contribution, st.drip, rb_map);
+    let bank = bank_calc(
+        &live,
+        &effective,
+        st.monthly_contribution,
+        st.drip,
+        rb_map,
+        &st.shares,
+    );
     let errors: Vec<Value> = live
         .iter()
         .filter(|a| a.error.is_some())
@@ -1042,16 +1075,36 @@ pub fn set_holding(cfg: &Config, http: &HttpClient, body: &str, now: f64) -> Res
             "unknown dividend account `{ticker}`; choose one of the top 20 listed tickers"
         ));
     }
-    let amount = v["amount"]
-        .as_f64()
-        .or_else(|| {
-            v["amount"]
-                .as_str()
-                .and_then(|x| x.replace(['$', ','], "").parse::<f64>().ok())
-        })
-        .ok_or_else(|| "`amount` must be a number (dollars invested, 0 to remove)".to_string())?;
-    if !amount.is_finite() || amount < 0.0 || amount > 1e9 {
-        return Err("`amount` must be between 0 and 1,000,000,000".into());
+    let parse_num = |key: &str| -> Result<Option<f64>, String> {
+        match v.get(key) {
+            None | Some(Value::Null) => Ok(None),
+            Some(x) => x
+                .as_f64()
+                .or_else(|| {
+                    x.as_str()
+                        .and_then(|s| s.replace(['$', ','], "").parse::<f64>().ok())
+                })
+                .map(Some)
+                .ok_or_else(|| format!("`{key}` must be a number")),
+        }
+    };
+    let amount = parse_num("amount")?;
+    let shares = parse_num("shares")?;
+    if amount.is_some() && shares.is_some() {
+        return Err("provide either `shares` or `amount`, not both".into());
+    }
+    if amount.is_none() && shares.is_none() {
+        return Err("provide `shares` or `amount` (0 removes the holding)".into());
+    }
+    if let Some(a) = amount {
+        if !a.is_finite() || !(0.0..=1e9).contains(&a) {
+            return Err("`amount` must be between 0 and 1,000,000,000".into());
+        }
+    }
+    if let Some(sh) = shares {
+        if !sh.is_finite() || !(0.0..=1e12).contains(&sh) {
+            return Err("`shares` must be between 0 and 1,000,000,000,000".into());
+        }
     }
     let rb = synced_robinhood_holdings(cfg, http);
     if rb["holdings"].get(&ticker).is_some() {
@@ -1060,10 +1113,20 @@ pub fn set_holding(cfg: &Config, http: &HttpClient, body: &str, now: f64) -> Res
         ));
     }
     let mut st = read_state(cfg);
-    if amount == 0.0 {
+    if let Some(sh) = shares {
+        if sh == 0.0 {
+            st.shares.remove(&ticker);
+        } else {
+            st.shares.insert(ticker.clone(), round_to(sh, 6));
+        }
         st.holdings.remove(&ticker);
-    } else {
-        st.holdings.insert(ticker, round_to(amount, 2));
+    } else if let Some(amount) = amount {
+        if amount == 0.0 {
+            st.holdings.remove(&ticker);
+        } else {
+            st.holdings.insert(ticker.clone(), round_to(amount, 2));
+        }
+        st.shares.remove(&ticker);
     }
     write_state(cfg, &mut st)?;
     Ok(bank_json(cfg, http, now))
@@ -1164,7 +1227,15 @@ pub fn simulate_bank(
         holdings.insert(t.clone(), each);
     }
     let empty_rb = serde_json::Map::new();
-    let bank = bank_calc(&live, &holdings, monthly_contribution, drip, &empty_rb);
+    let empty_shares = BTreeMap::new();
+    let bank = bank_calc(
+        &live,
+        &holdings,
+        monthly_contribution,
+        drip,
+        &empty_rb,
+        &empty_shares,
+    );
     let mut out = json!({
         "ok": true,
         "kind": "investor-mcp/dividend-simulation",
@@ -1249,7 +1320,8 @@ mod tests {
         holdings.insert("JEPQ".to_string(), 1000.0);
         holdings.insert("SCHD".to_string(), 1000.0);
         let empty_rb = serde_json::Map::new();
-        let bank = bank_calc(&live, &holdings, 100.0, true, &empty_rb);
+        let empty_shares = BTreeMap::new();
+        let bank = bank_calc(&live, &holdings, 100.0, true, &empty_rb, &empty_shares);
         assert_eq!(bank["total_invested"], 2000.0);
         // 1000*0.12 + 1000*0.04 = 160
         assert_eq!(bank["projected_annual_income"], 160.0);
@@ -1270,7 +1342,7 @@ mod tests {
         assert!(v24 > proj[1]["value"].as_f64().unwrap());
 
         // DRIP off: dividends collect as cash instead of growing positions.
-        let no_drip = bank_calc(&live, &holdings, 0.0, false, &empty_rb);
+        let no_drip = bank_calc(&live, &holdings, 0.0, false, &empty_rb, &empty_shares);
         let p6 = no_drip["projection"][0].as_object().unwrap();
         assert!(p6["dividends_collected"].as_f64().unwrap() > 70.0);
         assert_eq!(

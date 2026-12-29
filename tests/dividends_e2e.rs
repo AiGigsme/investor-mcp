@@ -387,3 +387,91 @@ fn dividend_bank_prefills_robinhood_positions_and_protects_synced_holdings() {
     let _ = child.kill();
     let _ = child.wait();
 }
+
+#[test]
+fn dividend_bank_manual_holdings_accept_exact_shares_or_dollars() {
+    let fake = FakeServer::start(market_router());
+    let dir = tempdir().unwrap();
+    let env = fake.env(dir.path());
+    let (mut child, addr) = start_dashboard(&env);
+
+    let (code, page) = send(&addr, "GET", "/dividends", "");
+    assert_eq!(code, 200);
+    assert!(page.contains("Shares owned"));
+    assert!(page.contains("db-unit"));
+    assert!(page.contains("Dollars ($)"));
+
+    // Enter exact shares (as shown by a broker) instead of a dollar amount.
+    let (code, body) = send(
+        &addr,
+        "POST",
+        "/api/dividends/holdings",
+        r#"{"ticker":"JEPQ","shares":6931.51641}"#,
+    );
+    assert_eq!(code, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert!((v["state"]["shares"]["JEPQ"].as_f64().unwrap() - 6931.51641).abs() < 1e-6);
+    assert!(v["state"]["holdings"].as_object().unwrap().is_empty());
+    let h = &v["bank"]["holdings"][0];
+    assert_eq!(h["ticker"], "JEPQ");
+    assert!((h["shares_now"].as_f64().unwrap() - 6931.51641).abs() < 1e-4);
+    // Fake JEPQ reference price is $55: dollar value = shares * price.
+    assert!((h["amount_invested"].as_f64().unwrap() - 6931.51641 * 55.0).abs() < 2.0);
+    assert!((h["drip_projection"]["shares_now"].as_f64().unwrap() - 6931.51641).abs() < 1e-4);
+    assert!(h["drip_projection"]["shares_after_12m"].as_f64().unwrap() > 6931.51641);
+
+    // Switching to dollars clears the share entry; shares are derived from price.
+    let (code, body) = send(
+        &addr,
+        "POST",
+        "/api/dividends/holdings",
+        r#"{"ticker":"JEPQ","amount":1000}"#,
+    );
+    assert_eq!(code, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["state"]["holdings"]["JEPQ"], 1000.0);
+    assert!(v["state"]["shares"].get("JEPQ").is_none());
+    let h = &v["bank"]["holdings"][0];
+    assert!((h["shares_now"].as_f64().unwrap() - 1000.0 / 55.0).abs() < 0.01);
+
+    // Ambiguous / invalid payloads are rejected cleanly.
+    let (code, body) = send(
+        &addr,
+        "POST",
+        "/api/dividends/holdings",
+        r#"{"ticker":"JEPQ","shares":10,"amount":100}"#,
+    );
+    assert_eq!(code, 400);
+    assert!(body.contains("either `shares` or `amount`"), "{body}");
+    let (code, body) = send(
+        &addr,
+        "POST",
+        "/api/dividends/holdings",
+        r#"{"ticker":"JEPQ","shares":-1}"#,
+    );
+    assert_eq!(code, 400);
+    assert!(body.contains("`shares`"), "{body}");
+    let (code, body) = send(
+        &addr,
+        "POST",
+        "/api/dividends/holdings",
+        r#"{"ticker":"JEPQ"}"#,
+    );
+    assert_eq!(code, 400);
+    assert!(body.contains("provide `shares` or `amount`"), "{body}");
+
+    // Zero shares removes the holding from both stores.
+    let (code, body) = send(
+        &addr,
+        "POST",
+        "/api/dividends/holdings",
+        r#"{"ticker":"JEPQ","shares":0}"#,
+    );
+    assert_eq!(code, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert!(v["state"]["holdings"].as_object().unwrap().is_empty());
+    assert!(v["state"]["shares"].as_object().unwrap().is_empty());
+
+    let _ = child.kill();
+    let _ = child.wait();
+}

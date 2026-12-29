@@ -49,7 +49,7 @@ pub fn render(dashboard: bool) -> String {
 
   <div class="db-card">
     <h2>Your dividend bank</h2>
-    <p class="db-sub">Positions in the top 20 that you hold in your connected Robinhood account are <b>prefilled automatically</b> from read-only Robinhood MCP positions (market value) — click <b>↻ Refresh dividends</b> to re-sync after trades. For accounts not connected/held there, enter dollars invested manually and click Save. Estimates use trailing 12-month distributions and the latest reference price; they are not forecasts.</p>
+    <p class="db-sub">Positions in the top 20 that you hold in your connected Robinhood account are <b>prefilled automatically</b> from read-only Robinhood MCP positions (exact shares and market value) — click <b>↻ Refresh dividends</b> to re-sync after trades. For accounts not held in Robinhood, enter <b>shares owned</b> (preferred, exact starting point) or <b>dollars invested</b> using the unit selector on each card, then click Save. Estimates use trailing 12-month distributions and the latest reference price; they are not forecasts.</p>
     <div id="db-bank"></div>
     <h3>Monthly payout calendar</h3>
     <div id="db-calendar"></div>

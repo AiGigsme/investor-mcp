@@ -55,13 +55,14 @@
       return;
     }
     var t=el('table','db-table'), thead=el('thead'), tr=el('tr');
-    ['Account','Invested','Yield','Est. annual','Monthly avg','Pays','Next month',''].forEach(function(h){ tr.appendChild(el('th','',h)); });
+    ['Account','Shares','Invested','Yield','Est. annual','Monthly avg','Pays','Next month',''].forEach(function(h){ tr.appendChild(el('th','',h)); });
     thead.appendChild(tr); t.appendChild(thead);
     var tb=el('tbody');
     hs.forEach(function(h){
       var r=el('tr');
       var synced=h.source==='robinhood';
       r.appendChild(el('td','',h.ticker+' · '+h.name+(synced?' · Robinhood':' · manual')));
+      r.appendChild(el('td','num',Number(h.shares_now||h.shares||0).toLocaleString('en-US',{maximumFractionDigits:4})));
       r.appendChild(el('td','num',usd(h.amount_invested)));
       r.appendChild(el('td','num',pct(h.trailing_yield_pct)));
       r.appendChild(el('td','num',usd(h.annual_income)));
@@ -70,7 +71,7 @@
       r.appendChild(el('td','',h.next_expected_month?MONTHS[Number(h.next_expected_month)-1]:'—'));
       var td=el('td','');
       if(synced){ td.appendChild(el('span','db-note','synced')); }
-      else { var b=el('button','','Remove'); b.type='button'; b.onclick=function(){ saveHolding(h.ticker,0); }; td.appendChild(b); }
+      else { var b=el('button','','Remove'); b.type='button'; b.onclick=function(){ saveHolding(h.ticker,'shares',0); }; td.appendChild(b); }
       r.appendChild(td);
       tb.appendChild(r);
     });
@@ -147,12 +148,16 @@
   function renderAccounts(){
     var root=$('db-accounts'); if(!root) return; root.textContent='';
     var state=(D.state&&D.state.holdings)||{};
+    var manualShares=(D.state&&D.state.shares)||{};
     var rbHold=(D.robinhood&&D.robinhood.holdings)||{};
     var heldMap={}; (D.bank&&D.bank.holdings||[]).forEach(function(h){ heldMap[h.ticker]=h; });
     var grid=el('div','db-account-grid');
     (D.accounts||[]).forEach(function(a){
       var rb=rbHold[a.ticker]||null;
-      var owned=rb?Number(rb.market_value||0):Number(state[a.ticker]||0);
+      var held=heldMap[a.ticker]||null;
+      var manualUnit=manualShares[a.ticker]!=null?'shares':(state[a.ticker]!=null?'amount':'shares');
+      var manualVal=manualShares[a.ticker]!=null?manualShares[a.ticker]:(state[a.ticker]!=null?state[a.ticker]:'');
+      var owned=rb?Number(rb.market_value||0):(held?Number(held.amount_invested||0):0);
       var card=el('div','db-acct'+(owned>0?' owned':''));
       var head=el('div','db-acct-head');
       head.appendChild(el('span','db-rank','#'+a.rank));
@@ -184,7 +189,6 @@
       var ul=el('ul','db-restrict');
       (a.restrictions||[]).forEach(function(x){ ul.appendChild(el('li','',x)); });
       card.appendChild(ul);
-      var held=heldMap[a.ticker];
       var proj=renderCardProjection(held);
       if(proj) card.appendChild(proj);
       var own=el('div','db-own');
@@ -196,12 +200,27 @@
         syncNote.appendChild(document.createTextNode((rb.shares!=null?rb.shares:'—')+' shares · avg '+usd(rb.average_buy_price)+' · market value '+usd(rb.market_value)+(rb.account_label?(' · '+rb.account_label):'')+' — filled automatically from your Robinhood MCP position (read-only). Refresh dividends to update.'));
         own.appendChild(syncNote); own.appendChild(chklab);
       } else {
-        var lab=el('label','','Amount invested ($)');
-        var inp=el('input'); inp.type='number'; inp.min='0'; inp.step='50'; inp.placeholder='0'; inp.value=owned>0?String(owned):''; inp.setAttribute('aria-label','Amount invested in '+a.ticker);
+        var priceRef=Number(a.price_reference||0);
+        var unitSel=document.createElement('select'); unitSel.className='db-unit'; unitSel.setAttribute('aria-label','Entry unit for '+a.ticker);
+        [['shares','Shares'],['amount','Dollars ($)']].forEach(function(u){ var o=document.createElement('option'); o.value=u[0]; o.textContent=u[1]; unitSel.appendChild(o); });
+        unitSel.value=manualUnit;
+        var lab=el('label','');
+        lab.appendChild(document.createTextNode(manualUnit==='shares'?'Shares owned':'Amount invested ($)'));
+        var inp=el('input'); inp.type='number'; inp.min='0'; inp.step=manualUnit==='shares'?'1':'50'; inp.placeholder=manualUnit==='shares'?'0 shares':'0'; inp.value=manualVal!==''?String(manualVal):'';
+        inp.setAttribute('aria-label','Holdings for '+a.ticker);
         lab.appendChild(inp);
-        var btn=el('button','primary','Save'); btn.type='button'; btn.onclick=function(){ saveHolding(a.ticker,inp.value); };
-        own.appendChild(lab); own.appendChild(btn); own.appendChild(chklab);
-        if(owned>0) own.appendChild(el('span','db-note','≈ '+usd(owned*Number(a.trailing_yield_pct||0)/100)+'/yr'));
+        var updateUnitLabel=function(){ var sh=unitSel.value==='shares'; lab.firstChild.textContent=sh?'Shares owned':'Amount invested ($)'; inp.step=sh?'1':'50'; inp.placeholder=sh?'0 shares':'0'; };
+        unitSel.onchange=function(){
+          var cur=num(inp.value), old=inp.dataset.unit||manualUnit;
+          if(inp.value && old!==unitSel.value && priceRef>0){
+            inp.value=unitSel.value==='shares'?(cur/priceRef).toFixed(6):(cur*priceRef).toFixed(2);
+          }
+          inp.dataset.unit=unitSel.value; updateUnitLabel();
+        };
+        inp.dataset.unit=manualUnit;
+        var btn=el('button','primary','Save'); btn.type='button'; btn.onclick=function(){ saveHolding(a.ticker,unitSel.value,inp.value); };
+        own.appendChild(unitSel); own.appendChild(lab); own.appendChild(btn); own.appendChild(chklab);
+        if(held) own.appendChild(el('span','db-note','≈ '+usd(owned)+' · '+usd(held.annual_income)+'/yr'));
       }
       card.appendChild(own);
       grid.appendChild(card);
@@ -216,15 +235,18 @@
     });
     root.appendChild(wrap);
   }
-  async function saveHolding(ticker, amountRaw){
-    var amount=num(amountRaw);
-    if(amount<0){ setMsg($('db-settings-msg'),'Amount must be 0 or more.',true); return; }
+  async function saveHolding(ticker, unit, valueRaw){
+    var v=num(valueRaw);
+    if(v<0){ setMsg($('db-settings-msg'),'Value must be 0 or more.',true); return; }
+    var payload={ticker:ticker};
+    if(unit==='shares') payload.shares=v; else payload.amount=v;
     try{
-      var r=await fetch('/api/dividends/holdings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ticker:ticker,amount:amount})});
+      var r=await fetch('/api/dividends/holdings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
       var j=await r.json();
       if(!r.ok||!j||j.ok===false) throw new Error((j&&j.error)||('Could not save ('+r.status+')'));
       D=j; renderAll();
-      setMsg($('db-settings-msg'),amount>0?('Saved '+ticker+': '+usd(amount)+' tracked.'):('Removed '+ticker+' from the tracker.'),false);
+      var msg=v<=0?('Removed '+ticker+' from the tracker.'):(unit==='shares'?('Saved '+ticker+': '+v.toLocaleString('en-US',{maximumFractionDigits:6})+' shares.'):('Saved '+ticker+': '+usd(v)+' invested.'));
+      setMsg($('db-settings-msg'),msg,false);
     }catch(e){ showError(e.message||'Could not save holding.'); }
   }
   async function saveSettings(ev){

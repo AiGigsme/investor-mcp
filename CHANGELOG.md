@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.11.4 — 2026-12-29
+
+- **Enter holdings as shares or dollars**: manual Dividend Bank cards now have a unit
+  selector (**Shares** default / **Dollars ($)**). `POST /api/dividends/holdings` accepts
+  `{ticker, shares}` or `{ticker, amount}` (not both; 0 removes). Exact shares are stored
+  separately in `dividend_bank.json` (`shares` map) and used for the DRIP projection
+  starting point, so a broker share count like **6,931.51641 JEPQ shares** is no longer
+  misread as $6,931. Switching units in the card converts the current entry using the
+  latest reference price; the bank holdings table now includes a **Shares** column.
+  Robinhood-synced positions continue to use exact Robinhood shares automatically.
+- Tests: 134 unit + 42 integration (176 total); new
+  `dividend_bank_manual_holdings_accept_exact_shares_or_dollars` (shares persistence,
+  projection shares, dollars switch, both-provided/negative/missing validation, zero
+  removal). README/guide updated.
+
 ## 0.11.3 — 2026-12-29
 
 - **Per-card DRIP snowball projection**: each held Dividend Bank card (including
