@@ -9,6 +9,7 @@ use crate::playbook_html::{dashboard_links, render_summary_page};
 use crate::strategies;
 use crate::util::now_unix;
 use serde_json::json;
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::process::Command;
@@ -34,7 +35,7 @@ fn respond(
     body: &str,
 ) -> std::io::Result<()> {
     let head = format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\nCross-Origin-Resource-Policy: same-origin\r\nContent-Security-Policy: frame-ancestors 'none'\r\nConnection: close\r\n\r\n",
         body.len()
     );
     stream.write_all(head.as_bytes())?;
@@ -42,7 +43,14 @@ fn respond(
     stream.flush()
 }
 
-fn read_request(stream: &TcpStream) -> Option<(String, String, String)> {
+struct Request {
+    method: String,
+    path: String,
+    body: String,
+    headers: HashMap<String, String>,
+}
+
+fn read_request(stream: &TcpStream) -> Option<Request> {
     let mut reader = BufReader::new(stream.try_clone().ok()?);
     let mut line = String::new();
     if reader.read_line(&mut line).ok()? == 0 {
@@ -55,6 +63,7 @@ fn read_request(stream: &TcpStream) -> Option<(String, String, String)> {
     let method = parts[0].to_string();
     let path = parts[1].split('?').next().unwrap_or("/").to_string();
     let mut content_length = 0usize;
+    let mut headers = HashMap::new();
     loop {
         let mut h = String::new();
         if reader.read_line(&mut h).ok()? == 0 {
@@ -64,23 +73,102 @@ fn read_request(stream: &TcpStream) -> Option<(String, String, String)> {
             break;
         }
         if let Some((k, v)) = h.split_once(':') {
-            if k.eq_ignore_ascii_case("content-length") {
-                content_length = v.trim().parse().unwrap_or(0);
+            let key = k.trim().to_ascii_lowercase();
+            let value = v.trim().to_string();
+            if key == "content-length" {
+                content_length = value.parse().unwrap_or(0);
             }
+            headers.insert(key, value);
         }
     }
     let mut body_bytes = Vec::new();
     if content_length > 0 {
-        body_bytes = vec![0u8; content_length.min(1_048_576)];
+        if content_length > 1_048_576 {
+            return None;
+        }
+        body_bytes = vec![0u8; content_length];
         if reader.read_exact(&mut body_bytes).is_err() {
             body_bytes.clear();
         }
     }
-    Some((
+    Some(Request {
         method,
         path,
-        String::from_utf8_lossy(&body_bytes).to_string(),
-    ))
+        body: String::from_utf8_lossy(&body_bytes).to_string(),
+        headers,
+    })
+}
+
+fn host_is_loopback(host: &str) -> bool {
+    let h = host.trim().to_ascii_lowercase();
+    if h.is_empty() {
+        return false;
+    }
+    let name = if let Some(rest) = h.strip_prefix('[') {
+        match rest.split_once(']') {
+            Some((inside, _)) => format!("[{inside}]"),
+            None => return false,
+        }
+    } else {
+        h.split(':').next().unwrap_or("").to_string()
+    };
+    matches!(name.as_str(), "127.0.0.1" | "localhost" | "[::1]")
+}
+
+/// Reject cross-site browser requests (CSRF), DNS-rebinding Host headers and
+/// non-JSON POSTs. The dashboard has no CORS headers and no login, so these
+/// checks are the boundary that keeps another website from toggling switches
+/// or placing orders through the user's local server.
+fn validate_request(req: &Request) -> Result<(), (u16, &'static str, String)> {
+    let host = req.headers.get("host").map(|s| s.trim()).unwrap_or("");
+    if !host_is_loopback(host) {
+        return Err((
+            403,
+            "Forbidden",
+            "Host header must be localhost/127.0.0.1 for this local dashboard.".into(),
+        ));
+    }
+    if let Some(site) = req.headers.get("sec-fetch-site") {
+        let site = site.trim().to_ascii_lowercase();
+        if site != "same-origin" && site != "none" {
+            return Err((
+                403,
+                "Forbidden",
+                "Cross-site browser request rejected (Sec-Fetch-Site).".into(),
+            ));
+        }
+    }
+    if let Some(origin) = req.headers.get("origin") {
+        let expected = format!("http://{}", host.to_ascii_lowercase());
+        if origin.trim().to_ascii_lowercase() != expected {
+            return Err((
+                403,
+                "Forbidden",
+                "Cross-origin request rejected (Origin must match this local dashboard).".into(),
+            ));
+        }
+    }
+    if req.method.eq_ignore_ascii_case("POST") {
+        let ctype = req
+            .headers
+            .get("content-type")
+            .map(|s| {
+                s.split(';')
+                    .next()
+                    .unwrap_or("")
+                    .trim()
+                    .to_ascii_lowercase()
+            })
+            .unwrap_or_default();
+        if ctype != "application/json" {
+            return Err((
+                415,
+                "Unsupported Media Type",
+                "POST requests must use Content-Type: application/json.".into(),
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn api_save_key(cfg: &Config, body: &str) -> (u16, serde_json::Value) {
@@ -524,7 +612,7 @@ fn parse_json_body(body: &str) -> Result<serde_json::Value, String> {
         .map_err(|_| "request body must be JSON".to_string())
 }
 
-fn api_trading_toggle(cfg: &Config, body: &str) -> (u16, serde_json::Value) {
+fn api_trading_toggle(cfg: &Config, http: &HttpClient, body: &str) -> (u16, serde_json::Value) {
     let parsed = match parse_json_body(body) {
         Ok(v) => v,
         Err(e) => return (400, json!({"ok": false, "error": e})),
@@ -545,10 +633,17 @@ fn api_trading_toggle(cfg: &Config, body: &str) -> (u16, serde_json::Value) {
         );
     }
     match crate::trading::set_active(cfg, active) {
-        Ok(v) => (
-            200,
-            json!({"ok": true, "active": active, "state": v, "status": crate::trading::status(cfg, &HttpClient::new(cfg.http_timeout_secs))}),
-        ),
+        Ok(v) => {
+            let cancelled = if active {
+                serde_json::Value::Null
+            } else {
+                crate::trading::cancel_managed_open_orders(cfg, http)
+            };
+            (
+                200,
+                json!({"ok": true, "active": active, "state": v, "cancelled_orders": cancelled, "status": crate::trading::status(cfg, http)}),
+            )
+        }
         Err(e) => (400, json!({"ok": false, "error": e})),
     }
 }
@@ -703,27 +798,46 @@ pub fn serve_dashboard(
         let _ = std::io::stdout().flush();
     }
 
-    let ctx = crate::tools::Ctx::new(cfg.clone());
     // AI Stock Manager background loop: only acts while the dashboard is open
     // and the manager switch is ON. Default OFF; ticks every 20 seconds.
     {
         let mgr_cfg = cfg.clone();
-        std::thread::spawn(move || loop {
-            std::thread::sleep(Duration::from_secs(20));
-            if crate::trading::is_active(&mgr_cfg) {
-                let h = HttpClient::new(mgr_cfg.http_timeout_secs);
-                let _ = crate::trading::manager_tick(&mgr_cfg, &h, now_unix());
-            }
-        });
+        let loop_disabled = std::env::var("INVESTOR_NO_MANAGER_LOOP")
+            .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+            .unwrap_or(false);
+        if !loop_disabled {
+            std::thread::spawn(move || loop {
+                std::thread::sleep(Duration::from_secs(20));
+                if crate::trading::is_active(&mgr_cfg) {
+                    let h = HttpClient::new(mgr_cfg.http_timeout_secs);
+                    let _ = crate::trading::manager_tick(&mgr_cfg, &h, crate::trading::clock_now());
+                }
+            });
+        }
     }
     for incoming in listener.incoming() {
         let Ok(mut stream) = incoming else {
             continue;
         };
         let _ = stream.set_nonblocking(false);
-        let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-        let _ = stream.set_write_timeout(Some(Duration::from_secs(15)));
-        if let Some((method, path, body)) = read_request(&stream) {
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+        let _ = stream.set_write_timeout(Some(Duration::from_secs(120)));
+        let conn_cfg = cfg.clone();
+        std::thread::spawn(move || {
+            let ctx = crate::tools::Ctx::new(conn_cfg);
+            let cfg = &ctx.cfg;
+            let http = &ctx.http;
+            let Some(req) = read_request(&stream) else {
+                return;
+            };
+            if let Err((status, reason, msg)) = validate_request(&req) {
+                let body = json!({"ok": false, "error": msg}).to_string();
+                let _ = respond(&mut stream, status, reason, "application/json", &body);
+                return;
+            }
+            let method = req.method;
+            let path = req.path;
+            let body = req.body;
             let _ = match (method.as_str(), path.as_str()) {
                 ("GET", "/") | ("GET", "/index.html") | ("GET", "/seven-plays") => {
                     match strategy_page_html(cfg, http, strategies::SEVEN_PLAYS, now_unix()) {
@@ -1204,7 +1318,7 @@ pub fn serve_dashboard(
                     respond(&mut stream, 200, "OK", "application/json", &v.to_string())
                 }
                 ("POST", "/api/trading/toggle") => {
-                    let (status, v) = api_trading_toggle(cfg, &body);
+                    let (status, v) = api_trading_toggle(cfg, http, &body);
                     let reason = if status == 200 { "OK" } else { "Bad Request" };
                     respond(&mut stream, status, reason, "application/json", &v.to_string())
                 }
@@ -1229,7 +1343,7 @@ pub fn serve_dashboard(
                     respond(&mut stream, status, reason, "application/json", &v.to_string())
                 }
                 ("POST", "/api/trading/manager/tick") => {
-                    let v = match crate::trading::manager_tick(cfg, http, now_unix()) {
+                    let v = match crate::trading::manager_tick(cfg, http, crate::trading::clock_now()) {
                         Ok(v) => v,
                         Err(e) => json!({"ok": false, "error": e}),
                     };
@@ -1257,7 +1371,7 @@ pub fn serve_dashboard(
                     &json!({"ok": false, "error": "not found; try GET /, /api/playbook or POST /refresh"}).to_string(),
                 ),
             };
-        }
+        });
     }
     Ok(())
 }

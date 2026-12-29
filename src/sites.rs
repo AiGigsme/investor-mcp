@@ -1205,7 +1205,8 @@ fn str_at<'a>(v: &'a Value, path: &[&str]) -> &'a str {
 
 /// Group the discovered Robinhood MCP tools into human-facing coverage
 /// categories. Read-only tools are runnable in-app; write/trading tools are
-/// listed only and never called by investor-mcp.
+/// listed only and never called by investor-mcp (equity review/place/cancel are
+/// reachable only through the approval-gated trading panel).
 fn categorize_tool(name: &str, read_only: bool) -> (&'static str, &'static str, &'static str) {
     if !read_only {
         return match name {

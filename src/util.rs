@@ -437,8 +437,8 @@ pub fn next_trading_session(date: &str) -> Option<String> {
     Some(d)
 }
 
-/// The next US trading weekday in ET (weekends skipped; exchange holidays are
-/// not modeled). After 16:00 ET on a weekday the next weekday is returned.
+/// The next US trading weekday in ET (weekends and modeled exchange holidays
+/// skipped). After 16:00 ET on a trading day the next trading day is returned.
 /// Returns `(session_date, is_today)`.
 pub fn next_session_date(unix: f64) -> (String, bool) {
     let et = eastern_time(unix);
@@ -451,6 +451,10 @@ pub fn next_session_date(unix: f64) -> (String, bool) {
         }
         if (1..=5).contains(&wd) {
             let target = date_add_days(&et.date, add).unwrap_or_else(|| et.date.clone());
+            if is_market_holiday(&target) {
+                add += 1;
+                continue;
+            }
             return (target, add == 0);
         }
         add += 1;
@@ -583,5 +587,18 @@ mod tests {
         );
         assert_eq!(format_eastern(sat), "2026-12-26 21:50 ET");
         assert_eq!(date_add_days("2026-12-28", 7).unwrap(), "2027-01-04");
+        // Holidays are skipped: Thu 2026-12-31 after close -> Mon 2027-01-04
+        // (Fri Jan 1 is New Year's Day, then the weekend).
+        let new_year_eve_late = parse_iso_unix("2026-12-31T22:30:00Z").unwrap(); // 17:30 EST
+        assert_eq!(
+            next_session_date(new_year_eve_late),
+            ("2027-01-04".to_string(), false)
+        );
+        // Thursday 10:00 EST on New Year's Eve is still today's session.
+        let new_year_eve_open = parse_iso_unix("2026-12-31T15:00:00Z").unwrap();
+        assert_eq!(
+            next_session_date(new_year_eve_open),
+            ("2026-12-31".to_string(), true)
+        );
     }
 }

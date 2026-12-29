@@ -37,7 +37,7 @@ fn http_req(addr: &str, method: &str, path: &str) -> (u16, String, String) {
         .set_write_timeout(Some(Duration::from_secs(10)))
         .unwrap();
     let req = format!(
-        "{method} {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+        "{method} {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: 0\r\n\r\n"
     );
     stream.write_all(req.as_bytes()).unwrap();
     let mut buf = String::new();
@@ -1848,8 +1848,12 @@ fn read_trading_log(dir: &std::path::Path) -> String {
 fn trading_ai_manager_switches_approval_and_browser_safety() {
     let fake = FakeServer::start(market_router());
     let dir = tempdir().unwrap();
-    let env = fake.env(dir.path());
-    // FakeServer::env sets INVESTOR_NO_BROWSER=1 so tests never open a real tab.
+    let mut env = fake.env(dir.path());
+    // Pin the trading clock to Tue 2026-12-29 10:00 ET (market open, morning
+    // entry window) and disable the background loop so manual ticks are
+    // deterministic. FakeServer::env sets INVESTOR_NO_BROWSER=1.
+    env.push(("INVESTOR_TRADING_NOW_UNIX".into(), "1798556400.0".into()));
+    env.push(("INVESTOR_NO_MANAGER_LOOP".into(), "1".into()));
     let (mut child, addr) = dashboard_start(&env);
 
     // Sign-in dedupe: a second Connect click reuses the waiting login instead
@@ -1979,8 +1983,11 @@ fn trading_ai_manager_switches_approval_and_browser_safety() {
     let cancelled: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(cancelled["status"], "cancelled");
 
-    // Seed a saved Daily Mover slate with a GO play so the manager acts.
-    let session = investor_mcp::util::next_session_date(investor_mcp::util::now_unix()).0;
+    // Seed a saved Daily Mover slate with a grade-B GO play inside the ET
+    // window so the manager acts. Fake account is $150 with $50 buying power:
+    // 1% risk / $0.50 risk-per-share = 3 shares, $6 notional (fits 10% position
+    // cap $15 and 20% daily cap $30).
+    let session = "2026-12-29";
     let seed = |id_suffix: &str, sym: &str, limit: f64| {
         json!({
             "session_date": session,
@@ -1989,12 +1996,15 @@ fn trading_ai_manager_switches_approval_and_browser_safety() {
                 "symbol": sym,
                 "direction": "LONG",
                 "style": "DIP_BUY",
+                "slot": "MORNING",
+                "timing": "09:30–11:00 ET",
                 "grade": "B",
                 "thesis": "seeded manager play",
-                "entry": {"reference": limit, "low": limit - 1.0, "high": limit + 1.0},
-                "stop": limit - 3.0,
-                "target_1": limit + 2.0,
-                "exit_by": session,
+                "entry": {"type": "BUY_LIMIT", "reference": limit, "low": limit - 0.5, "high": limit + 0.5, "trigger": null},
+                "stop": limit - 0.5,
+                "target_1": limit + 0.5,
+                "target_2": limit + 1.0,
+                "exit_by": "2027-01-05",
                 "mind": {"verdict": "GO", "headline": "Seeded GO for manager test"},
                 "account_fit": {"suggested_shares": 10.0, "account_size": 2200.0},
                 "sizing_example": {"shares": 10.0}
@@ -2005,7 +2015,7 @@ fn trading_ai_manager_switches_approval_and_browser_safety() {
     std::fs::create_dir_all(&dm_dir).unwrap();
     std::fs::write(
         dm_dir.join(format!("{session}.json")),
-        serde_json::to_string_pretty(&seed("01", "F", 25.0)).unwrap(),
+        serde_json::to_string_pretty(&seed("01", "F", 2.0)).unwrap(),
     )
     .unwrap();
 
@@ -2036,8 +2046,11 @@ fn trading_ai_manager_switches_approval_and_browser_safety() {
     assert_eq!(prop["order"]["symbol"], "F");
     assert_eq!(prop["order"]["side"], "buy");
     assert_eq!(prop["order"]["type"], "limit");
-    assert_eq!(prop["order"]["quantity"], "10");
-    assert_eq!(prop["order"]["limit_price"], "25.00");
+    assert_eq!(prop["order"]["quantity"], "3");
+    assert_eq!(prop["order"]["limit_price"], "2.00");
+    assert_eq!(prop["order"]["stop"], 1.5);
+    assert!((prop["order"]["target_1"].as_f64().unwrap() - 2.5).abs() < 1e-9);
+    assert_eq!(prop["order"]["exit_by"], "2027-01-05");
     let prop_id = prop["id"].as_str().unwrap().to_string();
 
     // Second tick does not duplicate the handled play.
@@ -2065,10 +2078,21 @@ fn trading_ai_manager_switches_approval_and_browser_safety() {
     let ap: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(ap["ok"], true);
     assert_eq!(ap["proposal"]["status"], "submitted");
+    assert_eq!(ap["result"]["order_id"], "order-test-1");
     assert!(ap["result"]["ref_id"]
         .as_str()
         .unwrap()
         .starts_with("investor-mcp-"));
+    let (_, _, st_body) = http_req(&addr, "GET", "/api/trading/status");
+    let st_after: Value = serde_json::from_str(&st_body).unwrap();
+    let plans = st_after["managed_positions"].as_array().unwrap();
+    assert_eq!(plans.len(), 1, "{st_after}");
+    assert_eq!(plans[0]["symbol"], "F");
+    assert_eq!(plans[0]["qty_remaining"], 3.0);
+    assert_eq!(plans[0]["status"], "open");
+    assert_eq!(st_after["risk_limits"]["max_single_position_pct"], 10.0);
+    assert_eq!(st_after["risk_limits"]["max_daily_deployed_pct"], 20.0);
+    assert_eq!(st_after["daily_budget"]["date"], "2026-12-29");
     assert_eq!(
         read_trading_log(dir.path())
             .matches("\"action\":\"place\"")
@@ -2087,8 +2111,19 @@ fn trading_ai_manager_switches_approval_and_browser_safety() {
 
     // Manager OFF, turn approval off (needs typed confirm), then manager ON
     // without approval (needs typed confirm) -> next tick auto-submits new GO play.
-    let (status, _, _) = http_post_json(&addr, "/api/trading/toggle", r#"{"active":false}"#);
-    assert_eq!(status, 200);
+    let (status, _, body) = http_post_json(&addr, "/api/trading/toggle", r#"{"active":false}"#);
+    assert_eq!(status, 200, "{body}");
+    let off: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(off["active"], false);
+    assert_eq!(off["cancelled_orders"]["attempted"], 1, "{off}");
+    assert!(read_trading_log(dir.path()).contains("cancel_on_off"));
+    // Cancel is still allowed while the manager is OFF (risk-reducing).
+    let (status, _, body) = http_post_json(
+        &addr,
+        "/api/trading/cancel",
+        r#"{"order_id":"order-test-1","confirm":"APPROVE"}"#,
+    );
+    assert_eq!(status, 200, "{body}");
     let (status, _, body) = http_post_json(
         &addr,
         "/api/trading/approval",
@@ -2119,7 +2154,7 @@ fn trading_ai_manager_switches_approval_and_browser_safety() {
     // Seed a second GO play and tick -> auto-submitted without a proposal wait.
     std::fs::write(
         dm_dir.join(format!("{session}.json")),
-        serde_json::to_string_pretty(&seed("02", "SOFI", 35.0)).unwrap(),
+        serde_json::to_string_pretty(&seed("02", "SOFI", 2.0)).unwrap(),
     )
     .unwrap();
     let (status, _, body) = http_post_json(&addr, "/api/trading/manager/tick", "{}");
@@ -2163,6 +2198,341 @@ fn trading_ai_manager_switches_approval_and_browser_safety() {
     let log = read_trading_log(dir.path());
     assert!(!log.contains("test-access-token") && !log.contains("test-refresh-token"));
     assert!(!log.contains("TEST123456"));
+
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+// ---------- trading safety regressions ----------
+
+fn trading_test_env(fake: &FakeServer, home: &std::path::Path) -> Vec<(String, String)> {
+    let mut env = fake.env(home);
+    env.push((
+        "INVESTOR_TRADING_NOW_UNIX".into(),
+        "1798556400.0".into(), // Tue 2026-12-29 10:00 ET
+    ));
+    env.push(("INVESTOR_NO_MANAGER_LOOP".into(), "1".into()));
+    env
+}
+
+fn raw_http(
+    addr: &str,
+    method: &str,
+    path: &str,
+    headers: &str,
+    body: &str,
+) -> (u16, String, String) {
+    let mut stream = TcpStream::connect(addr).expect("connect dashboard");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(30)))
+        .unwrap();
+    let req = format!(
+        "{method} {path} HTTP/1.1\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    stream.write_all(req.as_bytes()).unwrap();
+    let mut buf = String::new();
+    stream.read_to_string(&mut buf).unwrap();
+    let (head, body) = buf.split_once("\r\n\r\n").unwrap_or(("", buf.as_str()));
+    let status = head
+        .lines()
+        .next()
+        .and_then(|l| l.split_whitespace().nth(1))
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
+    (status, head.to_string(), body.to_string())
+}
+
+#[test]
+fn trading_rejects_cross_site_requests_and_bad_hosts() {
+    let fake = FakeServer::start(market_router());
+    let dir = tempdir().unwrap();
+    let env = trading_test_env(&fake, dir.path());
+    let (mut child, addr) = dashboard_start(&env);
+
+    // Cross-origin POST (another website trying to flip switches) is blocked.
+    let (status, _, body) = raw_http(
+        &addr,
+        "POST",
+        "/api/trading/toggle",
+        &format!(
+            "Host: {addr}\r\nOrigin: http://evil.example\r\nContent-Type: application/json\r\n"
+        ),
+        r#"{"active":true}"#,
+    );
+    assert_eq!(status, 403, "{body}");
+    assert!(body.contains("Cross-origin"), "{body}");
+    // Sec-Fetch-Site cross-site is blocked too.
+    let (status, _, _) = raw_http(
+        &addr,
+        "POST",
+        "/api/trading/toggle",
+        &format!(
+            "Host: {addr}\r\nSec-Fetch-Site: cross-site\r\nContent-Type: application/json\r\n"
+        ),
+        r#"{"active":true}"#,
+    );
+    assert_eq!(status, 403);
+    // Simple text/plain POST (no CORS preflight) is refused.
+    let (status, _, body) = raw_http(
+        &addr,
+        "POST",
+        "/api/trading/toggle",
+        &format!("Host: {addr}\r\nContent-Type: text/plain\r\n"),
+        r#"{"active":true}"#,
+    );
+    assert_eq!(status, 415, "{body}");
+    // DNS-rebinding Host header is refused.
+    let (status, _, body) = raw_http(
+        &addr,
+        "GET",
+        "/api/trading/status",
+        "Host: evil.example\r\n",
+        "",
+    );
+    assert_eq!(status, 403, "{body}");
+    // Nothing changed.
+    let (_, _, st) = http_req(&addr, "GET", "/api/trading/status");
+    assert_eq!(serde_json::from_str::<Value>(&st).unwrap()["active"], false);
+    // Same-origin browser request works; response has anti-framing headers and no CORS wildcard.
+    let (status, head, body) = raw_http(
+        &addr,
+        "POST",
+        "/api/trading/toggle",
+        &format!(
+            "Host: {addr}\r\nOrigin: http://{addr}\r\nSec-Fetch-Site: same-origin\r\nContent-Type: application/json\r\n"
+        ),
+        r#"{"active":true}"#,
+    );
+    assert_eq!(status, 200, "{body}");
+    assert!(
+        head.to_ascii_lowercase().contains("x-frame-options: deny"),
+        "{head}"
+    );
+    assert!(
+        head.to_ascii_lowercase()
+            .contains("content-security-policy: frame-ancestors 'none'"),
+        "{head}"
+    );
+    assert!(
+        !head
+            .to_ascii_lowercase()
+            .contains("access-control-allow-origin"),
+        "{head}"
+    );
+
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+#[test]
+fn trading_manager_exit_plan_creates_and_submits_sell_proposal() {
+    let fake = FakeServer::start(market_router());
+    let dir = tempdir().unwrap();
+    let state = json!({
+        "active": true,
+        "require_approval": true,
+        "control_epoch": 1,
+        "proposals": [],
+        "handled": [],
+        "open_orders": [],
+        "daily_budget": {"date": "", "committed": 0.0},
+        "managed_positions": [{
+            "id": "plan-exit-test",
+            "symbol": "AAPL",
+            "strategy_id": "daily_mover",
+            "play_id": "2026-12-29-01",
+            "session_date": "2026-12-29",
+            "qty_ordered": 2.0,
+            "qty_remaining": 2.0,
+            "entry_price": 150.0,
+            "stop": 200.0,
+            "target_1": 300.0,
+            "target_2": 400.0,
+            "exit_by": "2027-01-05",
+            "t1_done": false,
+            "t2_done": false,
+            "status": "open",
+            "skip_exit_sig": ""
+        }]
+    });
+    std::fs::write(
+        dir.path().join("trading_state.json"),
+        serde_json::to_string_pretty(&state).unwrap(),
+    )
+    .unwrap();
+    let env = trading_test_env(&fake, dir.path());
+    let (mut child, addr) = dashboard_start(&env);
+    dashboard_fake_sign_in(&addr);
+
+    // Fake quote is 125.00 and the stop is 200, so the stop rule must fire.
+    let (status, _, body) = http_post_json(&addr, "/api/trading/manager/tick", "{}");
+    assert_eq!(status, 200, "{body}");
+    let tick: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(tick["summary"]["exits"]["queued"], 1, "{tick}");
+    let (_, _, st_body) = http_req(&addr, "GET", "/api/trading/status");
+    let st: Value = serde_json::from_str(&st_body).unwrap();
+    let props = st["proposals"].as_array().unwrap();
+    assert_eq!(props.len(), 1, "{st}");
+    let p = &props[0];
+    assert_eq!(p["intent"], "exit");
+    assert_eq!(p["status"], "pending");
+    assert_eq!(p["order"]["symbol"], "AAPL");
+    assert_eq!(p["order"]["side"], "sell");
+    assert_eq!(p["order"]["type"], "market");
+    assert_eq!(p["order"]["quantity"], "2");
+    assert_eq!(p["order"]["exit_kind"], "stop");
+    let pid = p["id"].as_str().unwrap().to_string();
+
+    let (status, _, body) = http_post_json(
+        &addr,
+        "/api/trading/proposals/approve",
+        &json!({"id": pid, "confirm": "APPROVE"}).to_string(),
+    );
+    assert_eq!(status, 200, "{body}");
+    let ap: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(ap["proposal"]["status"], "submitted");
+    assert_eq!(ap["result"]["order"]["side"], "sell");
+    let (_, _, st_body) = http_req(&addr, "GET", "/api/trading/status");
+    let st: Value = serde_json::from_str(&st_body).unwrap();
+    assert_eq!(st["managed_positions"][0]["status"], "exited", "{st}");
+    assert_eq!(st["managed_positions"][0]["qty_remaining"], 0.0);
+    let log = read_trading_log(dir.path());
+    assert!(log.contains("\"side\":\"sell\""), "{log}");
+    assert!(log.contains("\"managed\":true"), "{log}");
+
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+#[test]
+fn trading_manager_dedupes_rank_changes_across_strategies_and_skips_c_grade() {
+    let fake = FakeServer::start(market_router());
+    let dir = tempdir().unwrap();
+    let state = json!({
+        "active": true,
+        "require_approval": true,
+        "control_epoch": 1,
+        "proposals": [],
+        "handled": [],
+        "open_orders": [],
+        "daily_budget": {"date": "", "committed": 0.0},
+        "managed_positions": []
+    });
+    std::fs::write(
+        dir.path().join("trading_state.json"),
+        serde_json::to_string_pretty(&state).unwrap(),
+    )
+    .unwrap();
+    let env = trading_test_env(&fake, dir.path());
+    let (mut child, addr) = dashboard_start(&env);
+    dashboard_fake_sign_in(&addr);
+    let session = "2026-12-29";
+    let seed = |strategy: &str, id: &str, sym: &str, grade: &str| {
+        let sdir = dir.path().join("strategies").join(strategy);
+        std::fs::create_dir_all(&sdir).unwrap();
+        let slate = json!({
+            "session_date": session,
+            "plays": [{
+                "id": id, "symbol": sym, "direction": "LONG", "style": "DIP_BUY",
+                "slot": "MORNING", "timing": "09:30–11:00 ET", "grade": grade,
+                "thesis": "dedupe test",
+                "entry": {"type": "BUY_LIMIT", "reference": 2.0, "low": 1.8, "high": 2.2, "trigger": null},
+                "stop": 1.5, "target_1": 2.5, "target_2": 3.0, "exit_by": "2027-01-05",
+                "mind": {"verdict": "GO", "headline": "GO"},
+                "account_fit": {"suggested_shares": 10.0}, "sizing_example": {"shares": 10.0}
+            }]
+        });
+        std::fs::write(
+            sdir.join(format!("{session}.json")),
+            serde_json::to_string_pretty(&slate).unwrap(),
+        )
+        .unwrap();
+    };
+    seed("daily_mover", "2026-12-29-01", "F", "B");
+    seed("smalls", "2026-12-29-99", "F", "A"); // same symbol in a second strategy
+    seed("mind_move", "2026-12-29-02", "C", "C"); // C-grade GO must be skipped
+    seed("ride_sell", "2026-12-29-01", "SOFI", "A"); // new symbol reusing an old play id
+    let (status, _, body) = http_post_json(&addr, "/api/trading/manager/tick", "{}");
+    assert_eq!(status, 200, "{body}");
+    let t: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(t["summary"]["created"], 2, "{t}");
+    let (_, _, st_body) = http_req(&addr, "GET", "/api/trading/status");
+    let st: Value = serde_json::from_str(&st_body).unwrap();
+    let syms: Vec<String> = st["proposals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["order"]["symbol"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(syms.len(), 2, "{syms:?}");
+    assert!(
+        syms.contains(&"F".to_string()) && syms.contains(&"SOFI".to_string()),
+        "{syms:?}"
+    );
+    assert!(!syms.contains(&"C".to_string()));
+
+    // Refresh: F's rank/id changes, and BAC appears with F's old id.
+    seed("daily_mover", "2026-12-29-02", "BAC", "A");
+    // Also add F with a new id in smalls to simulate rank change in the list.
+    seed("smalls", "2026-12-29-03", "F", "B");
+    let (status, _, body) = http_post_json(&addr, "/api/trading/manager/tick", "{}");
+    assert_eq!(status, 200, "{body}");
+    let t2: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(t2["summary"]["created"], 1, "{t2}");
+    let (_, _, st_body) = http_req(&addr, "GET", "/api/trading/status");
+    let st: Value = serde_json::from_str(&st_body).unwrap();
+    let syms: Vec<String> = st["proposals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["order"]["symbol"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(syms.iter().filter(|s| *s == "F").count(), 1, "{syms:?}");
+    assert!(syms.contains(&"BAC".to_string()), "{syms:?}");
+
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+#[test]
+fn trading_timeout_reports_unknown_outcome_and_refuses_new_ref_id() {
+    let fake = FakeServer::start(|method, path, body, base, headers| {
+        if path == "/mcp/trading" && body.contains("place_equity_order") {
+            std::thread::sleep(Duration::from_millis(5600));
+        }
+        market_router()(method, path, body, base, headers)
+    });
+    let dir = tempdir().unwrap();
+    let mut env = trading_test_env(&fake, dir.path());
+    // Config clamps the HTTP timeout to at least 5 seconds; 5.6s delay forces a timeout.
+    env.push(("INVESTOR_HTTP_TIMEOUT".into(), "5".into()));
+    let (mut child, addr) = dashboard_start(&env);
+    dashboard_fake_sign_in(&addr);
+    let (status, _, body) = http_post_json(&addr, "/api/trading/toggle", r#"{"active":true}"#);
+    assert_eq!(status, 200, "{body}");
+
+    let order = r#"{"symbol":"AAPL","side":"buy","type":"limit","quantity":1,"limit_price":120.50,"confirm":"APPROVE","ref_id":"investor-mcp-test-unknown-1"}"#;
+    let (status, _, body) = http_post_json(&addr, "/api/trading/place", order);
+    assert_eq!(status, 400, "{body}");
+    assert!(body.contains("UNKNOWN"), "{body}");
+    assert!(
+        body.contains("may have been accepted") || body.contains("may have been placed"),
+        "{body}"
+    );
+    assert!(body.contains("investor-mcp-test-unknown-1"), "{body}");
+    let log = read_trading_log(dir.path());
+    assert!(log.contains("unknown_outcome"), "{log}");
+
+    // A new ref_id for the same ticket is refused to prevent a double order.
+    let retry_new = r#"{"symbol":"AAPL","side":"buy","type":"limit","quantity":1,"limit_price":120.50,"confirm":"APPROVE","ref_id":"investor-mcp-test-unknown-2"}"#;
+    let (status, _, body) = http_post_json(&addr, "/api/trading/place", retry_new);
+    assert_eq!(status, 400, "{body}");
+    assert!(body.contains("UNKNOWN outcome"), "{body}");
+    assert!(
+        body.contains("reuse that same ref_id") || body.contains("same ref_id"),
+        "{body}"
+    );
 
     let _ = child.kill();
     let _ = child.wait();

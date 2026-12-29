@@ -451,9 +451,11 @@ European Black-Scholes-Merton with continuous dividend yield `q`:
 pub const ROBINHOOD: &str = r#"# Robinhood: public data here, official Trading MCP for real orders
 
 `investor-mcp` uses Robinhood's public, unauthenticated market-data endpoints for
-quotes, instruments, movers, fundamentals, historicals and option expirations. It never
-asks for a Robinhood username, password, MFA code or OAuth token, and it cannot place
-trades.
+quotes, instruments, movers, fundamentals, historicals and option expirations. Public
+data tools never ask for a Robinhood username, password, MFA code or OAuth token and
+never place trades. Real equity orders exist only in the local dashboard's separate
+approval-gated Robinhood Trading MCP panel described below (default OFF, Require my
+approval ON; unknown outcomes are labelled and ids reused).
 
 ## Real trading: official Robinhood Trading MCP
 - Endpoint: `https://agent.robinhood.com/mcp/trading`
@@ -461,7 +463,7 @@ trades.
   Your MCP client opens Robinhood's browser sign-in; investor-mcp never handles tokens.
 - Agents can read across accounts but can only transact in a separately funded
   Agentic/MCP account. Keep trade approvals enabled so a human confirms each order.
-- The local dashboard `/robinhood` screen also has an approval-gated **AI Stock Manager** with two switches: **AI Stock Manager ON/OFF** (default OFF) and **Require my approval ON/OFF** (default ON). With Require my approval ON, manager proposals wait for your Approve and Robinhood human trade approval must be ON so orders wait in the Robinhood app. Turning Require my approval OFF is a separate, explicit opt-in that lets the manager submit orders without asking you in the app (if Robinhood human approval is also OFF, orders can execute immediately). Only equity order review/place/cancel are reachable; all other write tools remain refused. Trading activity is logged locally owner-only (`trading_log.jsonl`).
+- The local dashboard `/robinhood` screen also has an approval-gated **AI Stock Manager** with two switches: **AI Stock Manager ON/OFF** (default OFF) and **Require my approval ON/OFF** (default ON). With Require my approval ON, manager proposals wait for your Approve and Robinhood human trade approval must be ON so orders wait in the Robinhood app. Turning Require my approval OFF is a separate, explicit opt-in that lets the manager submit orders without asking you in the app (if Robinhood human approval is also OFF, orders can execute immediately). Only equity order review/place/cancel are reachable; all other write tools remain refused. Manager entries are grade A/B LONG GO plays inside their ET windows only, require a readable real account, dedupe by session|symbol across strategies, wait for breakout triggers, enforce 1% risk / 10% position / 20% daily new-buy caps (max 5 plans), and get stop/target-1-half/target-2/15:45 ET timed exit management that only sells held shares and follows the same approval switch. Turning the manager OFF cancels its tracked open orders; cancel itself works while OFF. A placement timeout is reported as UNKNOWN (not "not placed") and retries reuse the same ref_id. Dashboard POSTs are JSON-only and reject cross-origin/cross-site Origin/Sec-Fetch-Site and non-loopback Host headers; each request runs on its own thread so refreshes cannot block the OFF switch. Trading activity is logged locally owner-only (`trading_log.jsonl`).
 - Connect it in the same MCP client that runs investor-mcp:
   - Claude Code: `claude mcp add robinhood-trading --transport http https://agent.robinhood.com/mcp/trading`
   - Claude Desktop: Settings -> Connectors -> Add custom connector -> URL above.
@@ -483,7 +485,7 @@ default): equity review/place/cancel is reachable only through that ticket (mana
 all other write tools are refused before any request is sent. Tokens are never
 printed, logged or returned by any API/page, and investor-mcp never sees your
 Robinhood password.
-Endpoints: `GET /api/robinhood` (status + probe + tool catalog),
+Strategy session dates skip weekends and exchange holidays. Endpoints: `GET /api/robinhood` (status + probe + tool catalog),
 `POST /api/robinhood/connect`, `POST /api/robinhood/logout`,
 `POST /api/robinhood/refresh-tools`, `POST /api/robinhood/call` (read-only only).
 Copyable Claude Code/Desktop/generic JSON setup is still available as an optional

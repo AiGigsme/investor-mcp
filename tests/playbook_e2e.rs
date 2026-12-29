@@ -420,7 +420,7 @@ fn http_req(addr: &str, method: &str, path: &str) -> (u16, String, String) {
         .set_write_timeout(Some(Duration::from_secs(10)))
         .unwrap();
     let req = format!(
-        "{method} {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+        "{method} {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: 0\r\n\r\n"
     );
     stream.write_all(req.as_bytes()).unwrap();
     let mut buf = String::new();

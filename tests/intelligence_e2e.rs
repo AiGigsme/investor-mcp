@@ -224,7 +224,7 @@ fn dashboard_serves_the_page_and_shares_the_tool_path() {
     let send = |method: &str, path: &str, body: &str| {
         let mut s = TcpStream::connect(&addr).unwrap();
         let req = format!(
-            "{method} {path} HTTP/1.1\r\nHost: x\r\nContent-Length: {}\r\n\r\n{body}",
+            "{method} {path} HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
             body.len()
         );
         s.write_all(req.as_bytes()).unwrap();
@@ -528,7 +528,7 @@ fn trade_check_history_replays_saved_runs_without_calling_ai_again() {
     let send = |method: &str, path: &str, body: &str| {
         let mut s = TcpStream::connect(&addr).unwrap();
         let req = format!(
-            "{method} {path} HTTP/1.1\r\nHost: x\r\nContent-Length: {}\r\n\r\n{body}",
+            "{method} {path} HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
             body.len()
         );
         s.write_all(req.as_bytes()).unwrap();

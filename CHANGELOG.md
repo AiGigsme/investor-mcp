@@ -1,5 +1,63 @@
 # Changelog
 
+## 0.12.0 — 2026-12-29
+
+Safety hardening for the real-order AI Stock Manager after a security/behavior
+review against a fake Robinhood. No live orders were placed during the fixes.
+
+- **CSRF / cross-site request blocks on the dashboard**: all requests now require a
+  loopback `Host` (`127.0.0.1`, `localhost`, `[::1]`), reject cross-origin `Origin`
+  and cross-site `Sec-Fetch-Site`, require `Content-Type: application/json` on every
+  `POST`, send `X-Frame-Options: DENY`, `Content-Security-Policy: frame-ancestors
+  'none'`, `nosniff` and `Referrer-Policy`, and never send CORS headers. Another
+  website can no longer flip switches or place orders through the local server.
+- **OFF cannot turn itself back ON / dashboard stays responsive**: trading state
+  writes are mutex-serialized with a `control_epoch`; turning the manager OFF or
+  changing approval increments the epoch and an in-flight manager pass aborts.
+  State writes merge into the latest switches instead of overwriting them. The
+  dashboard now handles each connection on its own thread, so long refreshes no
+  longer block the OFF switch or other requests. Manager ticks are also serialized
+  (`try_lock`) so overlapping ticks cannot submit duplicate orders.
+- **No repeated buys / rank-change skips**: manager entries dedupe by
+  `session|symbol` across all five strategies (rank/play-id changes no longer
+  re-buy the same stock or make a new stock reuse a handled id), skip symbols
+  already held or pending, and only act on grade A/B LONG GO plays.
+- **Sells are now managed**: submitted manager entries create an exit plan and each
+  manager pass first manages exits for held shares: stop-loss market exit, target 1
+  sells half (limit) and moves the stop to breakeven, target 2 sells the remainder,
+  and a 15:45 ET timed exit on `exit_by`. Exits follow the same approval switch
+  (proposal when Require my approval is ON; auto-submit when OFF), only sell shares
+  actually held, and are shown in the panel.
+- **Breakouts wait for the trigger and windows are enforced**: manager entries only
+  happen inside the play's morning/midday/afternoon ET window on a trading day;
+  `STOP_BREAKOUT` plays wait for a live quote at/above the trigger inside the zone
+  and then use a marketable limit at the zone high (never a resting limit below
+  the trigger that could fill immediately). Buy-limits skip if price is below the
+  stop.
+- **Unknown order outcomes and idempotency**: preview returns a stable `ref_id`;
+  the UI reuses it on place/retry. A timeout/error from `place_equity_order` is
+  reported as **UNKNOWN** (may have been accepted), never "not placed", logged as
+  `unknown_outcome`, and a fresh ref_id for the same ticket is refused for 24h;
+  manager proposals store their ref_id and are atomically claimed (`submitting`)
+  so double clicks/retries cannot send a second order.
+- **Spending/risk limits**: the manager reads your real Robinhood account and
+  refuses to size entries if the balance/positions cannot be read (no $10k
+  fallback). Entries are capped at 1% risk per trade, 10% per position, 20% of
+  account in new buys per ET day across all strategies, max 5 open manager
+  positions, and actual buying power.
+- **Smaller fixes**: cancel is allowed while the manager is OFF; turning the
+  manager OFF best-effort cancels its tracked open orders; pending proposals
+  expire at the end of their entry window / session and stale approvals are
+  refused; `next_session_date` skips exchange holidays (e.g., New Year's Day) so
+  strategy slates are not dated on market holidays; the `/robinhood` screen copy
+  consistently explains approval-gated equity orders vs refused write tools and
+  shows risk limits, managed positions, exit plans, open refs and daily budget.
+- **Tests**: 140 unit + 46 integration = 186 pass, including new unit tests for
+  grade-filter/dedupe, windows/holidays, breakout trigger, sizing caps, exit
+  rules, expiry/ref ids and integration tests for CSRF/home-host rejection,
+  exit proposal submission, rank-change dedupe, timeout UNKNOWN/ref guard, cancel
+  while OFF and OFF-cancels-managed-orders. README/guide updated.
+
 ## 0.11.6 — 2026-12-29
 
 - **Fixed distorted December payout-calendar month**: the calendar used raw
