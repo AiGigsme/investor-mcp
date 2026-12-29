@@ -62,6 +62,8 @@ fn dividend_bank_top20_tracker_holdings_settings_simulator_and_restrictions() {
         "id=\"db-settings-form\"",
         "id=\"db-calendar\"",
         "Top 20 dividend accounts",
+        "id=\"busy-overlay\"",
+        "id=\"busy-text\"",
         "href=\"/dividends\"",
     ] {
         assert!(page.contains(needle), "page missing {needle}");
@@ -265,6 +267,106 @@ fn dividend_bank_top20_tracker_holdings_settings_simulator_and_restrictions() {
     let v: Value = serde_json::from_str(&body).unwrap();
     assert!(v["state"]["holdings"].as_object().unwrap().is_empty());
     assert_eq!(v["bank"]["total_invested"], 0.0);
+
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+#[test]
+fn dividend_bank_prefills_robinhood_positions_and_protects_synced_holdings() {
+    let fake = FakeServer::start(market_router());
+    let dir = tempdir().unwrap();
+    let env = fake.env(dir.path());
+    // Pre-seed fake Robinhood OAuth tokens so the dashboard's read-only MCP
+    // position tools work without launching a browser.
+    std::fs::write(
+        dir.path().join("site_tokens.json"),
+        serde_json::json!({
+            "robinhood": {
+                "access_token": "test-access-token",
+                "refresh_token": "test-refresh-token",
+                "expires_at": 9_999_999_999u64,
+                "token_endpoint": format!("{}/oauth2/token", fake.base),
+                "client_id": "test-client-id",
+                "resource": format!("{}/mcp/trading", fake.base)
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let (mut child, addr) = start_dashboard(&env);
+
+    let (code, body) = send(&addr, "GET", "/api/dividends", "");
+    assert_eq!(code, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["robinhood"]["signed_in"], true, "{v:#}");
+    let rb = &v["robinhood"]["holdings"]["QYLD"];
+    assert_eq!(rb["ticker"], "QYLD");
+    assert!((rb["shares"].as_f64().unwrap() - 184.021071).abs() < 1e-6);
+    assert!((rb["average_buy_price"].as_f64().unwrap() - 17.09).abs() < 0.001);
+    assert!(rb["account_label"].as_str().unwrap().contains("MCP"));
+    assert!(
+        (rb["market_value"].as_f64().unwrap() - 3144.0).abs() < 0.6,
+        "market value: {}",
+        rb["market_value"]
+    );
+
+    // The bank totals include the automatically synced position; the saved
+    // manual state stays separate/empty until the user adds another account.
+    let total = v["bank"]["total_invested"].as_f64().unwrap();
+    assert!((total - 3144.0).abs() < 0.6, "total: {total}");
+    let held = v["bank"]["holdings"].as_array().unwrap();
+    assert_eq!(held.len(), 1);
+    assert_eq!(held[0]["ticker"], "QYLD");
+    assert_eq!(held[0]["source"], "robinhood");
+    assert!((held[0]["shares"].as_f64().unwrap() - 184.021071).abs() < 1e-6);
+    assert!(held[0]["annual_income"].as_f64().unwrap() > 300.0);
+    assert!(v["state"]["holdings"].as_object().unwrap().is_empty());
+
+    // Manual edits to a synced ticker are refused clearly.
+    let (code, body) = send(
+        &addr,
+        "POST",
+        "/api/dividends/holdings",
+        r#"{"ticker":"QYLD","amount":500}"#,
+    );
+    assert_eq!(code, 400, "{body}");
+    assert!(body.contains("synced automatically"), "{body}");
+
+    // A manual account not held in Robinhood can still be tracked alongside.
+    let (code, body) = send(
+        &addr,
+        "POST",
+        "/api/dividends/holdings",
+        r#"{"ticker":"SCHD","amount":500}"#,
+    );
+    assert_eq!(code, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["state"]["holdings"]["SCHD"], 500.0);
+    let total = v["bank"]["total_invested"].as_f64().unwrap();
+    assert!((total - 3644.0).abs() < 0.7, "total: {total}");
+    let hs = v["bank"]["holdings"].as_array().unwrap();
+    let q = hs.iter().find(|h| h["ticker"] == "QYLD").unwrap();
+    let s = hs.iter().find(|h| h["ticker"] == "SCHD").unwrap();
+    assert_eq!(q["source"], "robinhood");
+    assert_eq!(s["source"], "manual");
+    assert_eq!(v["robinhood"]["holdings"]["QYLD"]["shares"], q["shares"]);
+
+    // Simulator still doesn't mutate manual state or synced data.
+    let (code, body) = send(
+        &addr,
+        "POST",
+        "/api/dividends/simulate",
+        r#"{"amount":3000,"tickers":["QYLD","SCHD"],"drip":true}"#,
+    );
+    assert_eq!(code, 200, "{body}");
+    let sim: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(sim["allocation_each"], 1500.0);
+    assert!(sim["annual_income_now"].as_f64().unwrap() > 100.0);
+    let (_, body) = send(&addr, "GET", "/api/dividends", "");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["state"]["holdings"]["SCHD"], 500.0);
+    assert!(v["state"]["holdings"].get("QYLD").is_none());
 
     let _ = child.kill();
     let _ = child.wait();

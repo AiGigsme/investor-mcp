@@ -1017,6 +1017,8 @@ fn dashboard_strategy_pages_nav_and_apis() {
     let (status, _, body) = http_req(&addr, "GET", "/summary");
     assert_eq!(status, 200);
     assert!(body.contains("Strategy <span>performance</span>"));
+    assert!(body.contains("id=\"busy-overlay\""));
+    assert!(body.contains("__busyShow"));
     assert!(body.contains("All strategies combined"));
     assert!(body.contains("Daily Mover"));
     assert!(body.contains("Ride &amp; Sell"));
@@ -1680,9 +1682,12 @@ fn robinhood_investing_screen_overview_accounts_coverage_and_not_managed() {
     assert!(default_acct["positions"].as_array().unwrap().is_empty());
 
     let flat = v["positions"].as_array().unwrap();
-    assert_eq!(flat.len(), 1);
+    assert_eq!(flat.len(), 2);
     assert_eq!(flat[0]["symbol"], "AAPL");
     assert!(flat[0]["account_label"].as_str().unwrap().contains("MCP"));
+    let qyld = flat.iter().find(|p| p["symbol"] == "QYLD").expect("qyld");
+    assert!((qyld["quantity"].as_f64().unwrap() - 184.021071).abs() < 1e-6);
+    assert!((qyld["market_value"].as_f64().unwrap() - 3144.0).abs() < 0.5);
 
     // Coverage map: read-only vs write tools, runnable only read-only.
     let cov = &v["coverage"];

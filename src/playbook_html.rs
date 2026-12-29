@@ -277,7 +277,56 @@ summary:hover{color:#fff}
 .mind .muted{color:var(--muted)}
 @media print{.ai-panel{border-color:#bbb;background:#fff}.ai-model{background:#fff;border-color:#bbb;color:#111}.ai-row p,.ai-model p{color:#222}}
 @media print{body{background:#fff;color:#111}.wrap{max-width:none;padding:0}.hero,.col,.play,.banner,.action,.lvl,.live{border-color:#bbb;background:#fff;color:#111;box-shadow:none}.lede,.thesis,.dbody,.facts,.chip,.colhead p,.lvl small,.lvl span,.facts span,.hint,.checks{color:#333}.gradeletter{color:#000}.hero-actions,.checks,.copy,.hint button{display:none}h1 span,.regime b{color:#111;-webkit-text-fill-color:#111}details{color:#111}.board{grid-template-columns:1fr}.timeline{grid-template-columns:1fr 1fr 1fr}}
+#busy-overlay{position:fixed;inset:0;z-index:90;background:rgba(4,8,16,.72);backdrop-filter:blur(3px);display:flex;align-items:center;justify-content:center;padding:20px}
+#busy-overlay[hidden]{display:none}
+.busy-card{border:1px solid rgba(148,163,184,.35);border-radius:18px;background:linear-gradient(180deg,#13223c,#0a1220);box-shadow:0 24px 70px rgba(0,0,0,.55);padding:20px 24px;min-width:min(360px,90vw);max-width:440px;text-align:center}
+.busy-spinner{width:36px;height:36px;border-radius:50%;border:3px solid rgba(148,163,184,.25);border-top-color:var(--green);border-right-color:var(--blue);margin:0 auto 10px;animation:busy-spin .8s linear infinite}
+.busy-bars{display:flex;justify-content:center;align-items:flex-end;gap:4px;height:22px;margin:0 auto 10px}
+.busy-bars span{display:block;width:5px;border-radius:3px;background:linear-gradient(180deg,var(--green),var(--blue));height:100%;transform-origin:bottom;animation:busy-bounce 1s ease-in-out infinite}
+.busy-bars span:nth-child(2){animation-delay:.12s}.busy-bars span:nth-child(3){animation-delay:.24s}.busy-bars span:nth-child(4){animation-delay:.36s}.busy-bars span:nth-child(5){animation-delay:.48s}
+.busy-title{font-size:16px;font-weight:850;margin-top:2px}
+.busy-text{font-size:12.5px;color:#c6d4ea;line-height:1.5;margin-top:4px}
+.busy-progress{height:6px;border-radius:999px;background:rgba(148,163,184,.16);overflow:hidden;margin-top:12px;position:relative}
+.busy-progress:after{content:"";position:absolute;top:0;left:0;height:100%;width:38%;border-radius:999px;background:linear-gradient(90deg,transparent,var(--green),var(--blue),transparent);animation:busy-slide 1.15s linear infinite}
+@keyframes busy-spin{to{transform:rotate(360deg)}}
+@keyframes busy-bounce{0%,100%{transform:scaleY(.35)}50%{transform:scaleY(1)}}
+@keyframes busy-slide{0%{left:-40%}100%{left:100%}}
 "#;
+
+/// Shared loading/activity overlay shown while a page navigation or refresh
+/// request is waiting on the server (slates/summary can take time to generate).
+pub(crate) fn busy_overlay_html() -> &'static str {
+    r#"<div id="busy-overlay" hidden role="status" aria-live="polite"><div class="busy-card"><div class="busy-spinner"></div><div class="busy-bars"><span></span><span></span><span></span><span></span><span></span></div><div class="busy-title">Working…</div><div class="busy-text" id="busy-text">Fetching live data and building results. This can take a moment.</div><div class="busy-progress"></div></div></div>"#
+}
+
+pub(crate) const BUSY_JS: &str = r#"(function(){
+  var overlay=document.getElementById('busy-overlay');
+  window.__busyShow=function(msg){ if(!overlay) return; var t=document.getElementById('busy-text'); if(t && msg) t.textContent=msg; overlay.hidden=false; };
+  window.__busyHide=function(){ if(overlay) overlay.hidden=true; };
+  if(!overlay) return;
+  var messages={
+    '/summary':'Building strategy summary — reading shadow ledgers and daily bars. This can take a moment…',
+    '/':'Loading 7 Plays — generating or refreshing today\\'s slate can take a moment…',
+    '/daily-mover':'Building Daily Mover — scanning movers and replaying history. This can take a moment…',
+    '/ride-sell':'Building Ride & Sell — checking earnings dates and price histories. This can take a moment…',
+    '/smalls':'Building Smalls — scanning $1–$5 stocks with the mind review. This can take a moment…',
+    '/mind-move':'Building Mind Move — asking the models and checking history. This can take a moment…',
+    '/dividends':'Loading Dividend Bank — refreshing dividends and Robinhood positions…',
+    '/intelligence':'Loading Trade Intelligence…',
+    '/robinhood':'Loading Robinhood connection and positions…'
+  };
+  document.addEventListener('click',function(ev){
+    var a=ev.target && ev.target.closest ? ev.target.closest('a[href]') : null;
+    if(!a) return;
+    if(ev.metaKey||ev.ctrlKey||ev.shiftKey||ev.altKey||a.target||a.hasAttribute('download')) return;
+    var href=a.getAttribute('href')||'';
+    if(!href || href.charAt(0)==='#') return;
+    var path=href.split('?')[0];
+    var msg=messages[path]||('Loading '+((a.textContent||'page').trim())+'… this may take a moment.');
+    window.__busyShow(msg);
+  },true);
+  window.addEventListener('pageshow',function(){ window.__busyHide(); });
+})();"#;
 
 fn esc(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 8);
@@ -1195,7 +1244,11 @@ pub fn render_strategy_page(
     html.push_str(&format!("<title>{}</title>", esc(title)));
     html.push_str("<style>");
     html.push_str(CSS);
-    html.push_str("</style></head><body><div class=\"wrap\">");
+    html.push_str("</style></head><body>");
+    if dashboard {
+        html.push_str(busy_overlay_html());
+    }
+    html.push_str("<div class=\"wrap\">");
     if let Some(links) = opts.links {
         html.push_str(&nav_html(opts.nav_active, links));
     }
@@ -1518,6 +1571,11 @@ pub fn render_strategy_page(
     }
 
     // Script
+    if dashboard {
+        html.push_str("<script>");
+        html.push_str(BUSY_JS);
+        html.push_str("</script>");
+    }
     html.push_str("<script>");
     html.push_str("window.__DASHBOARD__=");
     html.push_str(if dashboard { "true" } else { "false" });
@@ -1535,12 +1593,14 @@ pub fn render_strategy_page(
   window.refreshPlays=async function(){
     var b=document.getElementById('refresh-btn');
     if(b){ b.disabled=true; b.textContent='Refreshing…'; }
+    if(window.__busyShow) window.__busyShow('Refreshing all strategies and re-running Trade Intelligence reviews. This can take a minute or two — keep this tab open…');
     try{
       var r=await fetch('/refresh',{method:'POST'});
       if(!r.ok) throw new Error('HTTP '+r.status);
       window.showToast('Fresh slate generated — reloading');
       location.reload();
     }catch(e){
+      if(window.__busyHide) window.__busyHide();
       if(b){ b.disabled=false; b.textContent='✦ Refresh plays'; }
       window.showToast('Refresh failed: '+e.message);
     }
@@ -1918,7 +1978,11 @@ pub fn render_summary_page(
     html.push_str("<meta name=\"color-scheme\" content=\"dark\">");
     html.push_str("<title>Strategy Summary — investor-mcp</title><style>");
     html.push_str(CSS);
-    html.push_str("</style></head><body><div class=\"wrap\">");
+    html.push_str("</style></head><body>");
+    if dashboard {
+        html.push_str(busy_overlay_html());
+    }
+    html.push_str("<div class=\"wrap\">");
     html.push_str(&nav_html("summary", links));
 
     // Hero
@@ -1926,7 +1990,7 @@ pub fn render_summary_page(
     html.push_str("<div class=\"topline\"><div class=\"brand\">INVESTOR<span>·</span>MCP<em>STRATEGY SUMMARY</em></div><div class=\"hero-actions\">");
     if dashboard {
         html.push_str(
-            "<button type=\"button\" onclick=\"location.reload()\">↻ Live status</button>",
+            "<button type=\"button\" onclick=\"if(window.__busyShow)window.__busyShow('Refreshing strategy summary — recalculating shadow results from daily bars. This can take a moment…');location.reload()\">↻ Live status</button>",
         );
     }
     html.push_str(
@@ -2145,6 +2209,11 @@ pub fn render_summary_page(
         esc(s(summary, &["disclaimer"]))
     ));
     html.push_str("<div class=\"summary-note\"><b>How to use:</b> each strategy has its own page in the dashboard (links above) and its own CLI command: <code>investor-mcp playbook</code> (7 Plays), <code>investor-mcp daily-mover</code>, <code>investor-mcp ride-sell</code>, <code>investor-mcp smalls</code>, <code>investor-mcp mind-move</code>, plus <code>investor-mcp summary</code> for this page. MCP tools: <code>daily_playbook</code>, <code>daily_mover_playbook</code>, <code>ride_sell_playbook</code>, <code>smalls_playbook</code>, <code>mind_move_playbook</code>, <code>strategy_summary</code>.</div>");
+    if dashboard {
+        html.push_str("<script>");
+        html.push_str(BUSY_JS);
+        html.push_str("</script>");
+    }
     html.push_str("</div></body></html>\n");
     let _ = dashboard;
     html
@@ -2232,7 +2301,11 @@ pub fn render_robinhood_page(dashboard: bool) -> String {
     html.push_str("<title>Robinhood investing — investor-mcp</title><style>");
     html.push_str(CSS);
     html.push_str(RH_PAGE_CSS);
-    html.push_str("</style></head><body><div class=\"wrap\">");
+    html.push_str("</style></head><body>");
+    if dashboard {
+        html.push_str(busy_overlay_html());
+    }
+    html.push_str("<div class=\"wrap\">");
     html.push_str(&nav_html("robinhood", &links));
 
     html.push_str("<header class=\"hero\">");
@@ -2262,6 +2335,11 @@ pub fn render_robinhood_page(dashboard: bool) -> String {
     html.push_str("<footer><div><b>You are in control.</b> Account and position data comes from the read-only tools of Robinhood's official Trading MCP. Equity buys/sells can only be submitted when the AI Stock Manager switch is ON and you explicitly approve; with Require my approval ON, Robinhood human trade approval must also be ON so every order waits for you in the Robinhood app. Other write tools remain refused; nothing trades while the manager switch is OFF. Not investment advice.</div><div style=\"margin-top:6px\"><b>What stays local:</b> 7 Plays, Daily Mover and Ride &amp; Sell strategies, shadow performance, paper book and AI research are computed locally — the Robinhood MCP does not manage them.</div></footer>");
     html.push_str("</div>");
 
+    if dashboard {
+        html.push_str("<script>");
+        html.push_str(BUSY_JS);
+        html.push_str("</script>");
+    }
     html.push_str(r#"<script>
 (function(){
   var __data=null, __overview=null, __trade=null, __timer=null, __rhTradeMsg='', __rhTradeMsgOk=true;

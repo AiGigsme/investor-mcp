@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.11.1 — 2026-12-29
+
+- **Dividend Bank prefill from Robinhood**: `GET /api/dividends` now calls the
+  read-only Robinhood MCP overview and includes a `robinhood` block (`signed_in`,
+  `holdings`, `total_market_value`). Top-20 positions held in Robinhood (e.g. **QYLD**,
+  shares/avg buy/last/market value/account label) are merged into the tracker at
+  **market value**, marked `source: "robinhood"` on holdings/cards, and take precedence
+  over manual amounts. Manual edits/removals for synced tickers are refused with a clear
+  error while the position is held there; other accounts can still be tracked manually.
+  Clicking **↻ Refresh dividends** re-syncs after trades. Verified live: QYLD
+  `184.021071` shares prefilled from MCP account ••••3123 at ~$3,144 market value.
+- **Dashboard activity graphic**: shared animated loading overlay (`spinner` + pulsing
+  bars + progress bar + message) included on dashboard pages. It appears immediately
+  when clicking slow nav links (e.g. Strategy Summary shows “Building strategy summary —
+  reading shadow ledgers and daily bars…”), on `↻ Live status` reload, and during
+  `✦ Refresh plays`; new pages hide it on load (`pageshow`). Tests assert overlay markup
+  on `/dividends`, and existing strategy/summary/Robinhood/intelligence pages keep working.
+- API `set_holding` now checks synced Robinhood positions; UI hides the manual input
+  for synced cards and shows “Robinhood synced” with shares/avg/market value. Fake
+  Robinhood MCP fixture adds a QYLD position/quote; existing overview test updated for
+  the second position.
+- Tests: 133 unit + 41 integration (174 total); new
+  `dividend_bank_prefills_robinhood_positions_and_protects_synced_holdings`. Docs
+  README/guide updated.
+
 ## 0.11.0 — 2026-12-29
 
 **New Dividend Bank tracker tab (`/dividends`)** with a curated **top 20 dividend accounts**

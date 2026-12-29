@@ -107,7 +107,13 @@ example, management plan, hard exit) and one shadow-performance ledger:
   stocks) with live trailing distributions/yields from Yahoo Finance, payout-month
   calendar, dollars-invested holdings (owner-only `dividend_bank.json`), 6/12/24-month
   DRIP snowball projection, starter simulator and payout/selling/tax restrictions.
-  Research/tracker only; not a brokerage account and never places orders.
+  Top-20 positions held in your connected Robinhood account are prefilled automatically
+  from read-only MCP `get_equity_positions` (market value) and take precedence over
+  manual amounts while held; refresh dividends to re-sync. Research/tracker only; not a
+  brokerage account and never places orders.
+- **Dashboard activity indicator**: slow page navigations/refreshes (Strategy Summary,
+  strategy slates, Dividend Bank, Robinhood, Trade Intelligence) show an animated
+  overlay with spinner/bars/message until the new page arrives.
 - Dashboard pages: `/` (7 Plays), `/daily-mover`, `/ride-sell`, `/smalls`, `/mind-move`,
   `/intelligence` (Check a trade + History + visual guidance + knowledge map),
   `/dividends` (Dividend Bank), `/summary` and `/robinhood` (approval-gated AI Stock

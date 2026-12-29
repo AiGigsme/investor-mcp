@@ -645,11 +645,83 @@ fn holdings_map(state: &BankState) -> HashMap<String, f64> {
         .collect()
 }
 
+/// Read-only Robinhood MCP positions matching the top 20, valued at current
+/// market value for the tracker. Never errors the tracker if signed out or if
+/// Robinhood is unavailable; falls back to manual amounts.
+fn synced_robinhood_holdings(cfg: &Config, http: &HttpClient) -> Value {
+    let ov = crate::sites::robinhood_overview(cfg, http);
+    let connected = ov["connected"].as_bool().unwrap_or(false);
+    let signed_in = ov["connection"]["signed_in"].as_bool().unwrap_or(false);
+    let mut acc: BTreeMap<String, (f64, f64, f64, f64, Vec<String>)> = BTreeMap::new();
+    for p in ov["positions"].as_array().into_iter().flatten() {
+        let sym = p["symbol"]
+            .as_str()
+            .unwrap_or("")
+            .trim()
+            .to_ascii_uppercase();
+        if account_by_ticker(&sym).is_none() {
+            continue;
+        }
+        let qty = p["quantity"].as_f64().unwrap_or(0.0);
+        if !qty.is_finite() || qty <= 0.0 {
+            continue;
+        }
+        let avg = p["average_buy_price"].as_f64().unwrap_or(0.0);
+        let last = p["last_price"].as_f64().unwrap_or(avg);
+        let mv = p["market_value"]
+            .as_f64()
+            .unwrap_or(qty * if last > 0.0 { last } else { avg });
+        let label = p["account_label"].as_str().unwrap_or("").to_string();
+        let e = acc
+            .entry(sym)
+            .or_insert_with(|| (0.0, 0.0, 0.0, 0.0, Vec::new()));
+        e.0 += qty;
+        e.1 += avg * qty;
+        e.2 += mv;
+        if last > 0.0 {
+            e.3 = last;
+        }
+        if !label.is_empty() && !e.4.contains(&label) {
+            e.4.push(label);
+        }
+    }
+    let mut holdings = serde_json::Map::new();
+    let mut total = 0.0;
+    for (sym, (qty, cost, mv, last, labels)) in acc {
+        if qty <= 0.0 {
+            continue;
+        }
+        total += mv;
+        holdings.insert(
+            sym.clone(),
+            json!({
+                "ticker": sym,
+                "shares": round_to(qty, 6),
+                "average_buy_price": round_to(if qty > 0.0 { cost / qty } else { 0.0 }, 4),
+                "last_price": round_to(last, 4),
+                "market_value": round_to(mv, 2),
+                "cost_basis": round_to(cost, 2),
+                "account_label": labels.join(", "),
+                "account_labels": labels,
+            }),
+        );
+    }
+    json!({
+        "connected": connected,
+        "signed_in": signed_in,
+        "holdings": holdings,
+        "total_market_value": round_to(total, 2),
+        "warnings": ov["warnings"],
+        "accounts_error": ov.get("accounts_error"),
+    })
+}
+
 fn bank_calc(
     live: &[LiveAccount],
     holdings: &HashMap<String, f64>,
     monthly_contribution: f64,
     drip: bool,
+    robinhood_holdings: &serde_json::Map<String, Value>,
 ) -> Value {
     let by_ticker: HashMap<&str, &LiveAccount> = live.iter().map(|a| (a.meta.ticker, a)).collect();
     let mut holdings_summary: Vec<Value> = Vec::new();
@@ -682,7 +754,8 @@ fn bank_calc(
             }
         }
         balances.insert(ticker.clone(), *amount);
-        holdings_summary.push(json!({
+        let rb = robinhood_holdings.get(ticker);
+        let mut row = json!({
             "ticker": a.meta.ticker,
             "name": a.meta.name,
             "kind": a.meta.kind,
@@ -696,7 +769,15 @@ fn bank_calc(
             "payout_months": a.payout_months,
             "payout_month_labels": a.payout_months.iter().map(|m| MONTH_LABELS[(*m - 1) as usize]).collect::<Vec<_>>(),
             "next_expected_month": next_expected_month(&a.payout_months, now_unix()).0,
-        }));
+            "source": if rb.is_some() { "robinhood" } else { "manual" },
+        });
+        if let Some(r) = rb {
+            row["shares"] = r["shares"].clone();
+            row["average_buy_price"] = r["average_buy_price"].clone();
+            row["market_value"] = r["market_value"].clone();
+            row["account_label"] = r["account_label"].clone();
+        }
+        holdings_summary.push(row);
     }
     let calendar_json: Vec<Value> = (0..12)
         .map(|m| {
@@ -845,7 +926,17 @@ fn accounts_json(live: &[LiveAccount]) -> Vec<Value> {
 pub fn bank_json(cfg: &Config, http: &HttpClient, now: f64) -> Value {
     let live = fetch_all(cfg, http, now);
     let st = read_state(cfg);
-    let bank = bank_calc(&live, &holdings_map(&st), st.monthly_contribution, st.drip);
+    let robinhood = synced_robinhood_holdings(cfg, http);
+    let mut effective = holdings_map(&st);
+    let empty_map = serde_json::Map::new();
+    let rb_map = robinhood["holdings"].as_object().unwrap_or(&empty_map);
+    for (ticker, v) in rb_map {
+        let mv = v["market_value"].as_f64().unwrap_or(0.0);
+        if mv > 0.0 {
+            effective.insert(ticker.clone(), mv);
+        }
+    }
+    let bank = bank_calc(&live, &effective, st.monthly_contribution, st.drip, rb_map);
     let errors: Vec<Value> = live
         .iter()
         .filter(|a| a.error.is_some())
@@ -858,6 +949,7 @@ pub fn bank_json(cfg: &Config, http: &HttpClient, now: f64) -> Value {
         "as_of_et": format_eastern(now),
         "accounts": accounts_json(&live),
         "state": st.to_json(),
+        "robinhood": robinhood,
         "bank": bank,
         "restrictions": global_restrictions(),
         "errors": errors,
@@ -895,6 +987,12 @@ pub fn set_holding(cfg: &Config, http: &HttpClient, body: &str, now: f64) -> Res
         .ok_or_else(|| "`amount` must be a number (dollars invested, 0 to remove)".to_string())?;
     if !amount.is_finite() || amount < 0.0 || amount > 1e9 {
         return Err("`amount` must be between 0 and 1,000,000,000".into());
+    }
+    let rb = synced_robinhood_holdings(cfg, http);
+    if rb["holdings"].get(&ticker).is_some() {
+        return Err(format!(
+            "{ticker} is synced automatically from your Robinhood MCP position and cannot be edited manually while you hold it there"
+        ));
     }
     let mut st = read_state(cfg);
     if amount == 0.0 {
@@ -1000,7 +1098,8 @@ pub fn simulate_bank(
     for t in &tickers {
         holdings.insert(t.clone(), each);
     }
-    let bank = bank_calc(&live, &holdings, monthly_contribution, drip);
+    let empty_rb = serde_json::Map::new();
+    let bank = bank_calc(&live, &holdings, monthly_contribution, drip, &empty_rb);
     let mut out = json!({
         "ok": true,
         "kind": "investor-mcp/dividend-simulation",
@@ -1084,7 +1183,8 @@ mod tests {
         let mut holdings = HashMap::new();
         holdings.insert("JEPQ".to_string(), 1000.0);
         holdings.insert("SCHD".to_string(), 1000.0);
-        let bank = bank_calc(&live, &holdings, 100.0, true);
+        let empty_rb = serde_json::Map::new();
+        let bank = bank_calc(&live, &holdings, 100.0, true, &empty_rb);
         assert_eq!(bank["total_invested"], 2000.0);
         // 1000*0.12 + 1000*0.04 = 160
         assert_eq!(bank["projected_annual_income"], 160.0);
@@ -1105,7 +1205,7 @@ mod tests {
         assert!(v24 > proj[1]["value"].as_f64().unwrap());
 
         // DRIP off: dividends collect as cash instead of growing positions.
-        let no_drip = bank_calc(&live, &holdings, 0.0, false);
+        let no_drip = bank_calc(&live, &holdings, 0.0, false, &empty_rb);
         let p6 = no_drip["projection"][0].as_object().unwrap();
         assert!(p6["dividends_collected"].as_f64().unwrap() > 70.0);
         assert_eq!(

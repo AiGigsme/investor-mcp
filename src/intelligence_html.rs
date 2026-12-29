@@ -91,8 +91,18 @@ pub fn render(map: &KnowledgeMap, dashboard: bool) -> String {
 <div id="ti-canvas"></div></section>
 <div class="ti-sheet" id="ti-sheet" role="dialog" aria-label="Details" hidden></div>
 <footer class="foot"><div>Research, not advice. Past bars do not predict the next one, and a stop can fill below its price. Equity orders are possible only through the approval-gated AI Stock Manager panel (manager ON + your approval; Robinhood human approval must also be ON while Require my approval is ON).</div></footer>
-</div><script type="application/json" id="ti-data">{data}</script><script>{PAGE_JS}</script></body></html>"#,
+</div>{busy}{busy_js}<script type="application/json" id="ti-data">{data}</script><script>{PAGE_JS}</script></body></html>"#,
         forms = if dashboard { FORMS } else { "" },
+        busy = if dashboard {
+            crate::playbook_html::busy_overlay_html()
+        } else {
+            ""
+        },
+        busy_js = if dashboard {
+            format!("<script>{}</script>", crate::playbook_html::BUSY_JS)
+        } else {
+            String::new()
+        },
         auto_banner = if dashboard {
             "<div class=\"banner green\"><b>Wired into every slate:</b> 7 Plays, Daily Mover, Ride &amp; Sell, Smalls and Mind Move are automatically checked with these rules, their own price history and — when keys are set — Perplexity news plus blind Muse/Grok second opinions before a play is shown (Mind Move keeps ADJUST/NO_GO picks visible for reading, but the AI Stock Manager only acts on GO). Use this page for manual checks and custom idea scans.</div>"
         } else {

@@ -583,7 +583,7 @@ pub fn market_router(
                         ),
                         "get_equity_positions" => (
                             if acct_ok {
-                                r#"{"data":{"positions":[{"symbol":"AAPL","quantity":"2","average_buy_price":"100.00","shares_available_for_sells":"2"}]}}"#
+                                r#"{"data":{"positions":[{"symbol":"AAPL","quantity":"2","average_buy_price":"100.00","shares_available_for_sells":"2"},{"symbol":"QYLD","quantity":"184.021071","average_buy_price":"17.09","shares_available_for_sells":"184.021071"}]}}"#
                             } else {
                                 r#"{"data":{"positions":[]}}"#
                             }
@@ -612,11 +612,14 @@ pub fn market_router(
                             let results: Vec<serde_json::Value> = syms
                                 .iter()
                                 .filter_map(|s| s.as_str())
-                                .map(|s| serde_json::json!({
-                                    "symbol": s,
-                                    "quote": {"last_trade_price": "125.00"},
-                                    "close": {"price": "124.00"}
-                                }))
+                                .map(|s| {
+                                    let last = if s == "QYLD" { "17.085" } else { "125.00" };
+                                    serde_json::json!({
+                                        "symbol": s,
+                                        "quote": {"last_trade_price": last},
+                                        "close": {"price": last}
+                                    })
+                                })
                                 .collect();
                             (serde_json::json!({"data": {"results": results}}).to_string(), false)
                         }

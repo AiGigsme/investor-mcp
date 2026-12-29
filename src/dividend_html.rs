@@ -49,7 +49,7 @@ pub fn render(dashboard: bool) -> String {
 
   <div class="db-card">
     <h2>Your dividend bank</h2>
-    <p class="db-sub">Enter how many dollars you have invested in each account in the top-20 cards below and click Save. Estimates use trailing 12-month distributions and the latest reference price; they are not forecasts.</p>
+    <p class="db-sub">Positions in the top 20 that you hold in your connected Robinhood account are <b>prefilled automatically</b> from read-only Robinhood MCP positions (market value) — click <b>↻ Refresh dividends</b> to re-sync after trades. For accounts not connected/held there, enter dollars invested manually and click Save. Estimates use trailing 12-month distributions and the latest reference price; they are not forecasts.</p>
     <div id="db-bank"></div>
     <h3>Monthly payout calendar</h3>
     <div id="db-calendar"></div>
@@ -81,11 +81,21 @@ pub fn render(dashboard: bool) -> String {
     format!(
         r#"<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark">
-<title>Dividend Bank — investor-mcp</title><style>{CSS}{PAGE_CSS}</style></head><body><div class="wrap">{nav}
+<title>Dividend Bank — investor-mcp</title><style>{CSS}{PAGE_CSS}</style></head><body>{busy}<div class="wrap">{nav}
 <header class="hero"><h1>Dividend <span>Bank</span></h1>
 <p class="lede">Top 20 dividend accounts, payout calendars, restrictions and a DRIP snowball tracker — focused on the distributions, not share-price chatter. You enter dollars invested; the tracker estimates income and compounds it. Nothing here places orders.</p></header>
 {body}
-</div><script>{PAGE_JS}</script></body></html>"#,
+</div>{busy_js}<script>{PAGE_JS}</script></body></html>"#,
+        busy = if dashboard {
+            crate::playbook_html::busy_overlay_html()
+        } else {
+            ""
+        },
+        busy_js = if dashboard {
+            format!("<script>{}</script>", crate::playbook_html::BUSY_JS)
+        } else {
+            String::new()
+        },
     )
 }
 
