@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.11.2 — 2026-12-29
+
+- **Clarified Dividend Bank labels**: “Income per $1,000” was an **annual** estimate
+  (e.g. QYLD $124.24 per $1,000 per year ≈ $10.35/month average, from its ~12.42%
+  trailing yield), not monthly. Cards now show **Trailing yield (annual)**,
+  **Annual income / $1,000** and **Monthly avg / $1,000**, and the page copy explains
+  the annual vs monthly difference. No data/calculation change.
+
 ## 0.11.1 — 2026-12-29
 
 - **Dividend Bank prefill from Robinhood**: `GET /api/dividends` now calls the

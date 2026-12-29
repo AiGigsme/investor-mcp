@@ -140,11 +140,12 @@
       if(a.error){ card.appendChild(el('div','db-note','Data unavailable: '+a.error)); }
       var m=el('div','db-metrics');
       function metric(k,v,cls){ var d=el('div','db-metric'); d.appendChild(el('div','k',k)); d.appendChild(el('div','v'+(cls?' '+cls:''),v)); m.appendChild(d); }
-      metric('Trailing yield',pct(a.trailing_yield_pct),'green');
+      metric('Trailing yield (annual)',pct(a.trailing_yield_pct),'green');
       metric('Trailing dividend / share',usd(a.ttm_dividend));
-      metric('Income per $1,000',usd(a.income_per_1000));
+      metric('Annual income / $1,000',usd(a.income_per_1000));
       metric('Last payout',a.last_ex_date?a.last_ex_date+' · '+usd(a.last_amount):'—');
       metric('Next expected',a.next_expected_month?MONTHS[Number(a.next_expected_month)-1]:'—');
+      metric('Monthly avg / $1,000',usd(Number(a.income_per_1000||0)/12));
       metric('Payments / 12m',a.observed_payments_12m!=null?a.observed_payments_12m:'—');
       card.appendChild(m);
       var months=el('div','db-months');
