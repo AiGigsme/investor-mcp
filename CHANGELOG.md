@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.11.3 — 2026-12-29
+
+- **Per-card DRIP snowball projection**: each held Dividend Bank card (including
+  Robinhood-prefilled accounts like QYLD) now automatically shows:
+  - **Shares now** (exact Robinhood shares when synced, or dollars ÷ reference price
+    for manual amounts)
+  - **Avg shares / month (year 1)** from reinvested dividends
+  - **Shares after 12 months**
+  - **Monthly dividends now**, **Annual dividends now**, **Year-1 annual dividends**
+  - compact **6 / 12 / 24-month** rows (shares, annual income, total value, cash if
+    DRIP is off). With DRIP OFF, shares stay flat and distributions show as cash.
+  Backed by `single_ticker_projection()` in `dividends.rs` (constant price/trailing
+  yield, monthly compounding, fractional DRIP assumed; not a forecast).
+- **Clearer return-of-capital explanation** in the payout/tax rules: ROC is your own
+  money coming back, reduces cost basis instead of being taxed now, is tax-deferred
+  not free, and persistent ROC can erode NAV.
+- Tests: 134 unit + 41 integration (175 total); new
+  `single_ticker_projection_compounds_drip_and_respects_drip_off` and sync test
+  assertions for QYLD per-card projection fields. README/guide updated.
+
 ## 0.11.2 — 2026-12-29
 
 - **Clarified Dividend Bank labels**: “Income per $1,000” was an **annual** estimate

@@ -120,10 +120,35 @@
     root.appendChild(projectionTable(b.projection||[],'Contributed'));
     root.appendChild(el('p','db-note','Projection assumes constant price and trailing yield, reinvests distributions monthly (DRIP), and adds any monthly contribution split across holdings by current amount. Actual dividends vary, can be cut, and prices move.'));
   }
+  function renderCardProjection(h){
+    var pr=h&&h.drip_projection; if(!pr) return null;
+    var box=el('div','db-drip-box');
+    var title=el('div','db-drip-title'); title.appendChild(el('b','','DRIP snowball projection')); title.appendChild(el('span','',' · flat price & trailing yield')); box.appendChild(title);
+    var grid=el('div','db-metrics');
+    function pm(k,v){ var d=el('div','db-metric'); d.appendChild(el('div','k',k)); d.appendChild(el('div','v',v)); grid.appendChild(d); }
+    pm('Shares now',Number(pr.shares_now||0).toLocaleString('en-US',{maximumFractionDigits:4}));
+    pm(pr.drip?'Avg shares / month (yr 1)':'DRIP','' + (pr.drip?(Number(pr.monthly_share_growth_avg_12m||0)>=0?'+':'')+Number(pr.monthly_share_growth_avg_12m||0).toFixed(3):'OFF'));
+    pm('Shares after 12 mo',Number(pr.shares_after_12m||0).toLocaleString('en-US',{maximumFractionDigits:4}));
+    pm('Monthly dividends now',usd(pr.monthly_dividend_now));
+    pm('Annual dividends now',usd(pr.annual_dividend_now));
+    pm('Year-1 annual dividends',usd(pr.annual_income_after_12m));
+    box.appendChild(grid);
+    var line=el('div','db-drip-line');
+    (pr.months||[]).forEach(function(m){
+      var seg=el('span');
+      seg.textContent=(m.months+' mo: '+Number(m.shares||0).toLocaleString('en-US',{maximumFractionDigits:2})+' sh · '+usd(m.annual_income||0)+'/yr income · value '+usd(m.total_value||0)+(Number(m.cash_collected||0)>0?(' · cash '+usd(m.cash_collected)):''));
+      line.appendChild(seg);
+    });
+    box.appendChild(line);
+    if(pr.drip) box.appendChild(el('div','db-note','Assumes dividends are automatically reinvested (DRIP) monthly at today\'s reference price and trailing yield; fractional shares assumed; not a forecast. Actual distributions vary and can be cut.'));
+    else box.appendChild(el('div','db-note','DRIP is OFF: dividends collect as cash; shares stay at '+Number(pr.shares_now||0).toLocaleString('en-US',{maximumFractionDigits:4})+'. Turn DRIP on in Bank settings above to project share growth.'));
+    return box;
+  }
   function renderAccounts(){
     var root=$('db-accounts'); if(!root) return; root.textContent='';
     var state=(D.state&&D.state.holdings)||{};
     var rbHold=(D.robinhood&&D.robinhood.holdings)||{};
+    var heldMap={}; (D.bank&&D.bank.holdings||[]).forEach(function(h){ heldMap[h.ticker]=h; });
     var grid=el('div','db-account-grid');
     (D.accounts||[]).forEach(function(a){
       var rb=rbHold[a.ticker]||null;
@@ -159,6 +184,9 @@
       var ul=el('ul','db-restrict');
       (a.restrictions||[]).forEach(function(x){ ul.appendChild(el('li','',x)); });
       card.appendChild(ul);
+      var held=heldMap[a.ticker];
+      var proj=renderCardProjection(held);
+      if(proj) card.appendChild(proj);
       var own=el('div','db-own');
       var chk=document.createElement('input'); chk.type='checkbox'; chk.className='db-sim-check'; chk.value=a.ticker; chk.id='db-sim-'+a.ticker; if(SIM_PRESET[a.ticker]) chk.checked=true;
       var chklab=el('label',''); chklab.appendChild(chk); chklab.appendChild(document.createTextNode(' Sim'));

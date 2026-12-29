@@ -321,6 +321,20 @@ fn dividend_bank_prefills_robinhood_positions_and_protects_synced_holdings() {
     assert_eq!(held[0]["source"], "robinhood");
     assert!((held[0]["shares"].as_f64().unwrap() - 184.021071).abs() < 1e-6);
     assert!(held[0]["annual_income"].as_f64().unwrap() > 300.0);
+    let dp = &held[0]["drip_projection"];
+    assert_eq!(dp["drip"], true);
+    assert!((dp["shares_now"].as_f64().unwrap() - 184.021071).abs() < 1e-5);
+    assert!(
+        dp["shares_after_12m"].as_f64().unwrap() > dp["shares_now"].as_f64().unwrap(),
+        "{dp:#}"
+    );
+    assert!(dp["monthly_share_growth_avg_12m"].as_f64().unwrap() > 0.0);
+    assert_eq!(dp["months"].as_array().unwrap().len(), 3);
+    assert_eq!(dp["months"][1]["months"], 12);
+    assert!(
+        dp["annual_income_after_12m"].as_f64().unwrap()
+            > held[0]["annual_income"].as_f64().unwrap()
+    );
     assert!(v["state"]["holdings"].as_object().unwrap().is_empty());
 
     // Manual edits to a synced ticker are refused clearly.
@@ -350,6 +364,8 @@ fn dividend_bank_prefills_robinhood_positions_and_protects_synced_holdings() {
     let s = hs.iter().find(|h| h["ticker"] == "SCHD").unwrap();
     assert_eq!(q["source"], "robinhood");
     assert_eq!(s["source"], "manual");
+    assert_eq!(s["drip_projection"]["drip"], true);
+    assert!(s["drip_projection"]["shares_after_12m"].as_f64().unwrap() > 0.0);
     assert_eq!(v["robinhood"]["holdings"]["QYLD"]["shares"], q["shares"]);
 
     // Simulator still doesn't mutate manual state or synced data.

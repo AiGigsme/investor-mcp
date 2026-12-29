@@ -342,7 +342,7 @@ pub fn global_restrictions() -> Value {
         {"topic":"Settlement (T+1)","rule":"US stock/ETF trades settle T+1. Selling proceeds are not available to withdraw immediately; frequent buys/sells with unsettled cash can trigger good-faith violations in cash accounts."},
         {"topic":"Holding period & taxes","rule":"Qualified dividend rates require holding more than 60 days inside the 121-day window around ex-date. Short flips are taxed at ordinary rates in taxable accounts; IRA distributions are tax-deferred/tax-free while inside (Roth rules apply)."},
         {"topic":"Wash-sale rule","rule":"Selling at a loss and rebuying the same security within 30 days can disallow the loss for taxes in taxable accounts."},
-        {"topic":"Return of capital (ROC)","rule":"Many options-income ETFs, REITs and BDCs can label part of a distribution return of capital. ROC lowers cost basis and is not guaranteed tax-free; review 19a/1099-DIV."},
+        {"topic":"Return of capital (ROC)","rule":"Part of a distribution that is effectively your own money coming back, not fund earnings. Instead of being taxed as dividend income now, ROC reduces your cost basis (so a future sale shows a larger gain). It is tax-deferred, not free — persistent ROC can mean the fund is paying out more than it earns and eroding NAV. Review 19a/1099-DIV."},
         {"topic":"No lockups for these","rule":"All 20 are US-listed ETFs/stocks/REITs/BDCs: no redemption lockup, sell during market hours. Dividends are not guaranteed and can be cut or suspended."},
         {"topic":"DRIP & fractional shares","rule":"Automatic dividend reinvestment depends on your broker/IRS account type. Some brokers only reinvest whole shares or only mutual funds; check your credit-union IRA brokerage."},
         {"topic":"IRA notes","rule":"IRA contribution limits and early-withdrawal penalties apply. Keep emergency cash outside the market in an insured credit-union account; investments are not FDIC/NCUA insured."},
@@ -716,6 +716,60 @@ fn synced_robinhood_holdings(cfg: &Config, http: &HttpClient) -> Value {
     })
 }
 
+/// Per-account DRIP snowball: monthly compounding shares at constant price
+/// and trailing yield, with optional cash accumulation when DRIP is off.
+fn single_ticker_projection(a: &LiveAccount, shares_now: f64, drip: bool) -> Value {
+    let price = a.price.max(0.0);
+    let ttm = a.ttm_dps;
+    let mut shares = shares_now.max(0.0);
+    let mut cash = 0.0f64;
+    let mut cum = 0.0f64;
+    let mut months = Vec::new();
+    let mut shares_after_12 = shares;
+    let mut annual_after_12 = shares * ttm;
+    for m in 1..=24usize {
+        let div = shares * ttm / 12.0;
+        cum += div;
+        if drip {
+            if price > 0.0 {
+                shares += div / price;
+            }
+        } else {
+            cash += div;
+        }
+        if m == 6 || m == 12 || m == 24 {
+            if m == 12 {
+                shares_after_12 = shares;
+                annual_after_12 = shares * ttm;
+            }
+            months.push(json!({
+                "months": m,
+                "shares": round_to(shares, 6),
+                "securities_value": round_to(shares * price, 2),
+                "cash_collected": round_to(cash, 2),
+                "total_value": round_to(shares * price + cash, 2),
+                "annual_income": round_to(shares * ttm, 2),
+                "monthly_income": round_to(shares * ttm / 12.0, 2),
+                "dividends_collected": round_to(cum, 2),
+            }));
+        }
+    }
+    json!({
+        "drip": drip,
+        "shares_now": round_to(shares_now.max(0.0), 6),
+        "price_reference": round_to(price, 2),
+        "ttm_dividend": round_to(ttm, 4),
+        "trailing_yield_pct": round_to(if price > 0.0 { ttm / price * 100.0 } else { 0.0 }, 2),
+        "monthly_dividend_now": round_to(shares_now * ttm / 12.0, 2),
+        "annual_dividend_now": round_to(shares_now * ttm, 2),
+        "monthly_share_growth_avg_12m": round_to((shares_after_12 - shares_now.max(0.0)) / 12.0, 4),
+        "shares_after_12m": round_to(shares_after_12, 6),
+        "shares_change_12m": round_to(shares_after_12 - shares_now.max(0.0), 6),
+        "annual_income_after_12m": round_to(annual_after_12, 2),
+        "months": months,
+    })
+}
+
 fn bank_calc(
     live: &[LiveAccount],
     holdings: &HashMap<String, f64>,
@@ -771,12 +825,23 @@ fn bank_calc(
             "next_expected_month": next_expected_month(&a.payout_months, now_unix()).0,
             "source": if rb.is_some() { "robinhood" } else { "manual" },
         });
-        if let Some(r) = rb {
+        let shares_now = if let Some(r) = rb {
             row["shares"] = r["shares"].clone();
             row["average_buy_price"] = r["average_buy_price"].clone();
             row["market_value"] = r["market_value"].clone();
             row["account_label"] = r["account_label"].clone();
-        }
+            r["shares"].as_f64().unwrap_or(if a.price > 0.0 {
+                *amount / a.price
+            } else {
+                0.0
+            })
+        } else if a.price > 0.0 {
+            *amount / a.price
+        } else {
+            0.0
+        };
+        row["shares_now"] = json!(round_to(shares_now, 6));
+        row["drip_projection"] = single_ticker_projection(a, shares_now, drip);
         holdings_summary.push(row);
     }
     let calendar_json: Vec<Value> = (0..12)
@@ -1212,6 +1277,38 @@ mod tests {
             p6["value"].as_f64().unwrap(),
             2000.0 + p6["dividends_collected"].as_f64().unwrap()
         );
+    }
+
+    #[test]
+    fn single_ticker_projection_compounds_drip_and_respects_drip_off() {
+        let a = live_fixture("JEPQ", 50.0, 6.0, &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+        let p = single_ticker_projection(&a, 100.0, true);
+        assert_eq!(p["shares_now"], 100.0);
+        let m12 = p["months"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["months"] == 12)
+            .unwrap();
+        assert!(m12["shares"].as_f64().unwrap() > 112.0, "{m12:#}");
+        assert_eq!(m12["cash_collected"], 0.0);
+        assert!(p["monthly_share_growth_avg_12m"].as_f64().unwrap() > 1.0);
+        assert!(
+            p["annual_income_after_12m"].as_f64().unwrap()
+                > p["annual_dividend_now"].as_f64().unwrap()
+        );
+
+        let off = single_ticker_projection(&a, 100.0, false);
+        assert_eq!(off["drip"], false);
+        assert_eq!(off["shares_after_12m"], 100.0);
+        let o12 = off["months"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["months"] == 12)
+            .unwrap();
+        assert!((o12["cash_collected"].as_f64().unwrap() - 600.0).abs() < 0.01);
+        assert_eq!(o12["securities_value"], 5000.0);
     }
 
     #[test]
