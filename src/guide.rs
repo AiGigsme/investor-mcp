@@ -203,7 +203,9 @@ You get a move to consider in every part of the trading day. Entries are valid o
 inside the play's window; if the trigger/zone is not met by the window end (11:00,
 14:00 or 15:45 ET), cancel and skip — never chase. A new seven-play slate is produced
 each trading day. On weekends/after 16:00 ET it pre-builds the next trading weekday's
-slate; US exchange holidays are not in the calendar (regenerate on the next open).
+slate; scheduled US exchange holidays (for example New Year's Day) are skipped when
+choosing the session date (regenerate on the next open if an unscheduled closure is
+announced).
 
 ## What every play includes
 - **Symbol + asset type**: liquid US-listed stocks plus ETFs (index, sector, metals,
