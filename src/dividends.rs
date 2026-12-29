@@ -27,6 +27,7 @@ pub struct DividendAccount {
     pub summary: &'static str,
     pub risk_note: &'static str,
     pub tax_note: &'static str,
+    pub roc_risk: &'static str,
     pub schedule_note: &'static str,
     pub restrictions: &'static [&'static str],
 }
@@ -53,6 +54,7 @@ pub const TOP20: &[DividendAccount] = &[
         summary: "Large-cap US dividend payers screened for quality and yield; low-cost core holding.",
         risk_note: "Equity market risk; value/energy/health sector tilt; not a savings account.",
         tax_note: "Quarterly distributions generally qualified dividends; ETF may also distribute capital gains.",
+        roc_risk: "Low",
         schedule_note: "Quarterly (typically Mar/Jun/Sep/Dec); check each ex-date.",
         restrictions: &[R_BUY, R_CUT, R_QUAL],
     },
@@ -66,6 +68,7 @@ pub const TOP20: &[DividendAccount] = &[
         summary: "Broad basket of US large-cap high-dividend stocks; low fee; overlaps SCHD.",
         risk_note: "Value tilt can lag in growth/tech rallies; dividends can be cut.",
         tax_note: "Mostly qualified dividends.",
+        roc_risk: "Low",
         schedule_note: "Quarterly (typically Mar/Jun/Sep/Dec).",
         restrictions: &[R_BUY, R_CUT, R_QUAL],
     },
@@ -79,6 +82,7 @@ pub const TOP20: &[DividendAccount] = &[
         summary: "Companies with a record of raising dividends; lower yield, steadier growth.",
         risk_note: "Lower current yield; growth-stock overlap can dilute income.",
         tax_note: "Mostly qualified dividends.",
+        roc_risk: "Low",
         schedule_note: "Quarterly (typically Mar/Jun/Sep/Dec).",
         restrictions: &[R_BUY, R_CUT, R_QUAL],
     },
@@ -92,6 +96,7 @@ pub const TOP20: &[DividendAccount] = &[
         summary: "US dividend-growth companies with a modest yield; overlaps VIG and SCHD.",
         risk_note: "Lower current yield; market risk.",
         tax_note: "Mostly qualified dividends.",
+        roc_risk: "Low",
         schedule_note: "Quarterly (typically Mar/Jun/Sep/Dec).",
         restrictions: &[R_BUY, R_CUT, R_QUAL],
     },
@@ -105,6 +110,7 @@ pub const TOP20: &[DividendAccount] = &[
         summary: "Equal-weighted S&P 500 companies with 25+ years of dividend growth.",
         risk_note: "Equal-weight tilt toward smaller names; lower yield; sector concentration.",
         tax_note: "Mostly qualified dividends.",
+        roc_risk: "Low",
         schedule_note: "Quarterly (typically Mar/Jun/Sep/Dec).",
         restrictions: &[R_BUY, R_CUT, R_QUAL],
     },
@@ -118,6 +124,7 @@ pub const TOP20: &[DividendAccount] = &[
         summary: "Defensive US equity portfolio plus options overlay targeting monthly income.",
         risk_note: "Options overlay caps upside; distributions vary and can fall; equity risk remains.",
         tax_note: "Often ordinary income/return of capital; not all qualified dividends.",
+        roc_risk: "Moderate–High",
         schedule_note: "Monthly (usually around month start; confirm each ex-date).",
         restrictions: &[R_BUY, R_CUT, R_ROC],
     },
@@ -131,6 +138,7 @@ pub const TOP20: &[DividendAccount] = &[
         summary: "Nasdaq equity portfolio plus options overlay; higher yield and more volatility than JEPI.",
         risk_note: "Concentrated Nasdaq risk; capped upside; monthly amount varies and may include return of capital.",
         tax_note: "Often ordinary income/ROC; review 19a/1099-DIV; not a bond or money market.",
+        roc_risk: "Moderate–High",
         schedule_note: "Monthly, usually first business day of the month, with extra year-end dates possible.",
         restrictions: &[
             R_BUY,
@@ -149,6 +157,7 @@ pub const TOP20: &[DividendAccount] = &[
         summary: "US large-cap dividend stocks plus selective covered calls for monthly income.",
         risk_note: "Options overlay caps upside; distributions vary; return of capital possible.",
         tax_note: "May include ordinary income/ROC; review tax documents.",
+        roc_risk: "Moderate–High",
         schedule_note: "Monthly.",
         restrictions: &[R_BUY, R_CUT, R_ROC],
     },
@@ -162,6 +171,7 @@ pub const TOP20: &[DividendAccount] = &[
         summary: "50 high-yield, lower-volatility US stocks with monthly distributions.",
         risk_note: "Sector concentration (utilities/REITs/staples); value/rate risk.",
         tax_note: "Distributions may include ordinary income/qualified mix; check tax documents.",
+        roc_risk: "Low–Moderate",
         schedule_note: "Monthly.",
         restrictions: &[R_BUY, R_CUT],
     },
@@ -175,6 +185,7 @@ pub const TOP20: &[DividendAccount] = &[
         summary: "Large-cap high-dividend US stocks; concentrated in energy, health and staples.",
         risk_note: "Concentrated sectors; value tilt; dividends can be cut.",
         tax_note: "Mostly qualified dividends.",
+        roc_risk: "Low",
         schedule_note: "Quarterly.",
         restrictions: &[R_BUY, R_CUT, R_QUAL],
     },
@@ -188,6 +199,7 @@ pub const TOP20: &[DividendAccount] = &[
         summary: "S&P High Yield Dividend Aristocrats: companies with 20+ years of dividend growth.",
         risk_note: "Value/industrial tilt; lower tech weight; dividends can change.",
         tax_note: "Mostly qualified dividends.",
+        roc_risk: "Low",
         schedule_note: "Quarterly.",
         restrictions: &[R_BUY, R_CUT, R_QUAL],
     },
@@ -201,6 +213,7 @@ pub const TOP20: &[DividendAccount] = &[
         summary: "Large-cap US high-dividend stocks; low fee; overlaps VYM/SCHD.",
         risk_note: "Sector concentration; value risk.",
         tax_note: "Mostly qualified dividends.",
+        roc_risk: "Low",
         schedule_note: "Quarterly.",
         restrictions: &[R_BUY, R_CUT, R_QUAL],
     },
@@ -214,6 +227,7 @@ pub const TOP20: &[DividendAccount] = &[
         summary: "Nasdaq 100 stocks plus covered calls; very high monthly distribution with capped upside.",
         risk_note: "High yield is not free: limited upside, NAV erosion risk, and return of capital common.",
         tax_note: "Often return of capital/ordinary income; review 19a/1099-DIV.",
+        roc_risk: "High",
         schedule_note: "Monthly.",
         restrictions: &[
             R_BUY,
@@ -232,6 +246,7 @@ pub const TOP20: &[DividendAccount] = &[
         summary: "Real estate net-lease REIT known for monthly distributions.",
         risk_note: "Rate sensitivity; tenant/real-estate risk; distributions not guaranteed.",
         tax_note: "REIT distributions generally non-qualified; may include return of capital.",
+        roc_risk: "Moderate–High (REIT)",
         schedule_note: "Monthly.",
         restrictions: &[
             R_BUY,
@@ -249,6 +264,7 @@ pub const TOP20: &[DividendAccount] = &[
         summary: "Business development company paying monthly regular plus supplemental distributions.",
         risk_note: "Private-credit/small-business risk; supplemental dividends vary; distributions may include ROC.",
         tax_note: "Often ordinary income/ROC; review 1099-DIV.",
+        roc_risk: "Moderate–High (BDC)",
         schedule_note: "Monthly regular; supplemental distributions vary.",
         restrictions: &[
             R_BUY,
@@ -267,6 +283,7 @@ pub const TOP20: &[DividendAccount] = &[
         summary: "Industrial real estate REIT paying monthly distributions.",
         risk_note: "Industrial real estate/rate risk; monthly amount can vary.",
         tax_note: "REIT distributions generally non-qualified; may include return of capital.",
+        roc_risk: "Moderate–High (REIT)",
         schedule_note: "Monthly.",
         restrictions: &[
             R_BUY,
@@ -284,6 +301,7 @@ pub const TOP20: &[DividendAccount] = &[
         summary: "Large biopharma with a growing dividend; declared quarterly.",
         risk_note: "Drug pricing/patent cycle; single-company risk; dividend can change.",
         tax_note: "Qualified dividend treatment requires the 60-day holding window.",
+        roc_risk: "Low",
         schedule_note: "Quarterly.",
         restrictions: &[R_BUY, R_CUT, R_QUAL],
     },
@@ -297,6 +315,7 @@ pub const TOP20: &[DividendAccount] = &[
         summary: "Healthcare conglomerate with a long dividend history.",
         risk_note: "Litigation and pharma patent risk; single-company risk.",
         tax_note: "Qualified dividend treatment requires the 60-day holding window.",
+        roc_risk: "Low",
         schedule_note: "Quarterly.",
         restrictions: &[R_BUY, R_CUT, R_QUAL],
     },
@@ -310,6 +329,7 @@ pub const TOP20: &[DividendAccount] = &[
         summary: "Global beverage franchise and long-standing dividend grower.",
         risk_note: "FX/consumer trends; single-company risk.",
         tax_note: "Qualified dividend treatment requires the 60-day holding window.",
+        roc_risk: "Low",
         schedule_note: "Quarterly.",
         restrictions: &[R_BUY, R_CUT, R_QUAL],
     },
@@ -323,6 +343,7 @@ pub const TOP20: &[DividendAccount] = &[
         summary: "Consumer staples dividend grower with quarterly distributions.",
         risk_note: "FX/input costs; single-company risk.",
         tax_note: "Qualified dividend treatment requires the 60-day holding window.",
+        roc_risk: "Low",
         schedule_note: "Quarterly.",
         restrictions: &[R_BUY, R_CUT, R_QUAL],
     },
@@ -380,6 +401,14 @@ struct LiveAccount {
     last_amount: f64,
     observed_payments: usize,
     estimate_basis: &'static str,
+    price_change_1y_pct: f64,
+    price_change_3y_pct: f64,
+    price_change_5y_pct: f64,
+    total_return_1y_pct: f64,
+    estimated_roc_pct: f64,
+    lifecycle_score: f64,
+    lifecycle_stage: &'static str,
+    lifecycle_tone: &'static str,
     error: Option<String>,
 }
 
@@ -405,6 +434,7 @@ impl LiveAccount {
             "schedule_note": self.meta.schedule_note,
             "risk_note": self.meta.risk_note,
             "tax_note": self.meta.tax_note,
+            "roc_risk": self.meta.roc_risk,
             "restrictions": self.meta.restrictions,
             "price_reference": round_to(self.price, 2),
             "ttm_dividend": round_to(self.ttm_dps, 4),
@@ -418,6 +448,14 @@ impl LiveAccount {
             "last_amount": round_to(self.last_amount, 4),
             "next_expected_month": next_month.0,
             "next_expected_month_label": next_month.1,
+            "price_change_1y_pct": round_to(self.price_change_1y_pct, 2),
+            "price_change_3y_pct": round_to(self.price_change_3y_pct, 2),
+            "price_change_5y_pct": round_to(self.price_change_5y_pct, 2),
+            "total_return_1y_pct": round_to(self.total_return_1y_pct, 2),
+            "estimated_roc_pct": round_to(self.estimated_roc_pct, 2),
+            "lifecycle_score": round_to(self.lifecycle_score, 0),
+            "lifecycle_stage": self.lifecycle_stage,
+            "lifecycle_tone": self.lifecycle_tone,
             "error": self.error,
         })
     }
@@ -459,6 +497,14 @@ fn fetch_live(
         last_amount: 0.0,
         observed_payments: 0,
         estimate_basis: "trailing 12-month distributions",
+        price_change_1y_pct: 0.0,
+        price_change_3y_pct: 0.0,
+        price_change_5y_pct: 0.0,
+        total_return_1y_pct: 0.0,
+        estimated_roc_pct: 0.0,
+        lifecycle_score: 0.0,
+        lifecycle_stage: "No data",
+        lifecycle_tone: "off",
         error: None,
     };
     let url = format!(
@@ -481,6 +527,20 @@ fn fetch_live(
         out.error = Some("no current price in dividend data".into());
         return out;
     }
+    let mut closes: Vec<(i64, f64)> = Vec::new();
+    if let (Some(ts_arr), Some(close_arr)) = (
+        res["timestamp"].as_array(),
+        res["indicators"]["quote"][0]["close"].as_array(),
+    ) {
+        for (t, c) in ts_arr.iter().zip(close_arr.iter()) {
+            if let (Some(ts), Some(close)) = (t.as_i64(), c.as_f64()) {
+                if close > 0.0 && ts > 0 {
+                    closes.push((ts, close));
+                }
+            }
+        }
+    }
+    closes.sort_by_key(|x| x.0);
     let mut events: Vec<(i64, f64)> = Vec::new();
     if let Some(map) = res["events"]["dividends"].as_object() {
         for d in map.values() {
@@ -560,6 +620,61 @@ fn fetch_live(
     out.price = price;
     out.ttm_dps = ttm;
     out.yield_rate = if price > 0.0 { ttm / price } else { 0.0 };
+    // ROC / lifecycle health proxy from price history + trailing yield:
+    // if the trailing distribution rate is larger than the roughly-computed
+    // 1-year total return, the gap is likely partly return of capital / NAV
+    // erosion. This is an estimate, not tax-reported ROC.
+    let price_ago = |target: i64| -> Option<f64> {
+        closes
+            .iter()
+            .min_by_key(|(ts, _)| (*ts - target).abs())
+            .map(|(_, c)| *c)
+            .filter(|_| (target - now_ts).abs() > 0)
+    };
+    let p1 = price_ago(now_ts - 365 * 86_400);
+    let p3 = price_ago(now_ts - 3 * 365 * 86_400);
+    let p5 = price_ago(now_ts - 5 * 365 * 86_400);
+    let chg = |p: Option<f64>| -> f64 {
+        p.filter(|x| *x > 0.0)
+            .map(|x| (price / x - 1.0) * 100.0)
+            .unwrap_or(0.0)
+    };
+    out.price_change_1y_pct = chg(p1);
+    out.price_change_3y_pct = chg(p3);
+    out.price_change_5y_pct = chg(p5);
+    let tr1 = match p1.filter(|x| *x > 0.0) {
+        Some(x) => (price - x + ttm) / x * 100.0,
+        None => out.yield_rate * 100.0,
+    };
+    out.total_return_1y_pct = tr1;
+    let yield_pct = out.yield_rate * 100.0;
+    let est_roc = if yield_pct > 0.0 {
+        ((yield_pct - tr1) / yield_pct * 100.0).clamp(0.0, 100.0)
+    } else {
+        0.0
+    };
+    out.estimated_roc_pct = est_roc;
+    let mut score = 100.0_f64;
+    score -= est_roc * 1.2;
+    if out.price_change_3y_pct < 0.0 {
+        score += out.price_change_3y_pct.min(0.0) * 0.7;
+    }
+    if out.price_change_1y_pct < 0.0 {
+        score += out.price_change_1y_pct.min(0.0) * 0.8;
+    }
+    let score = score.clamp(0.0, 100.0);
+    out.lifecycle_score = score;
+    let (stage, tone) = if closes.len() < 6 {
+        ("No data", "off")
+    } else if score >= 70.0 {
+        ("Healthy", "good")
+    } else if score >= 40.0 {
+        ("Watch", "warn")
+    } else {
+        ("Caution", "bad")
+    };
+    out.lifecycle_stage = stage;
+    out.lifecycle_tone = tone;
     out
 }
 
@@ -1290,6 +1405,14 @@ mod tests {
             last_amount: each,
             observed_payments: months.len(),
             estimate_basis: "trailing 12-month distributions",
+            price_change_1y_pct: 0.0,
+            price_change_3y_pct: 0.0,
+            price_change_5y_pct: 0.0,
+            total_return_1y_pct: 0.0,
+            estimated_roc_pct: 0.0,
+            lifecycle_score: 100.0,
+            lifecycle_stage: "Healthy",
+            lifecycle_tone: "good",
             error: None,
         }
     }
@@ -1303,6 +1426,7 @@ mod tests {
             assert!(seen.insert(a.ticker), "duplicate {}", a.ticker);
             assert!(!a.restrictions.is_empty(), "{} has restrictions", a.ticker);
             assert!(!a.tax_note.is_empty() && !a.risk_note.is_empty());
+            assert!(!a.roc_risk.is_empty(), "{} ROC risk", a.ticker);
         }
         assert!(TOP20.iter().any(|a| a.ticker == "JEPQ"));
         assert!(TOP20.iter().filter(|a| a.cadence == "monthly").count() >= 8);

@@ -145,6 +145,31 @@
     else box.appendChild(el('div','db-note','DRIP is OFF: dividends collect as cash; shares stay at '+Number(pr.shares_now||0).toLocaleString('en-US',{maximumFractionDigits:4})+'. Turn DRIP on in Bank settings above to project share growth.'));
     return box;
   }
+  function renderRocBox(a){
+    var box=el('div','db-roc-box '+(a.lifecycle_tone||'off'));
+    var head=el('div','db-roc-head');
+    head.appendChild(el('b','','ROC & lifecycle health'));
+    var score=Number(a.lifecycle_score);
+    if(a.lifecycle_stage && a.lifecycle_stage!=='No data'){
+      head.appendChild(el('span','db-roc-stage '+(a.lifecycle_tone||''),(a.lifecycle_stage||'')+' · '+Math.round(score)+'/100'));
+    } else {
+      head.appendChild(el('span','db-roc-stage off','No price history'));
+    }
+    box.appendChild(head);
+    var line=el('div','db-roc-line');
+    line.appendChild(el('span','db-roc-tag','ROC risk: '+(a.roc_risk||'—')));
+    if(a.lifecycle_stage && a.lifecycle_stage!=='No data'){
+      line.appendChild(el('span','','Est. ROC/erosion: '+pct(a.estimated_roc_pct)+' of trailing distribution'));
+      line.appendChild(el('span','','1y total return est '+pct(a.total_return_1y_pct)));
+      line.appendChild(el('span','','1y price '+pct(a.price_change_1y_pct)+' · 3y '+pct(a.price_change_3y_pct)+' · 5y '+pct(a.price_change_5y_pct)));
+    }
+    box.appendChild(line);
+    if(a.lifecycle_stage && a.lifecycle_stage!=='No data'){
+      var track=el('div','db-roc-track'); var fill=el('div','db-roc-fill'); fill.style.width=Math.max(0,Math.min(100,score))+'%'; track.appendChild(fill); box.appendChild(track);
+    }
+    box.appendChild(el('div','db-note','ROC risk is the fund-type tendency. Lifecycle health is an estimate from trailing yield vs 1y total return and 1–5y price trend — not official tax ROC; check the fund\'s 19a/1099-DIV.'));
+    return box;
+  }
   function renderAccounts(){
     var root=$('db-accounts'); if(!root) return; root.textContent='';
     var state=(D.state&&D.state.holdings)||{};
@@ -186,6 +211,7 @@
       var note=el('div','db-note'); note.appendChild(el('b','','Payout: ')); note.appendChild(document.createTextNode(a.schedule_note||a.expected_cadence||'')); card.appendChild(note);
       var risk=el('div','db-note'); risk.appendChild(el('b','','Risk: ')); risk.appendChild(document.createTextNode(a.risk_note||'')); card.appendChild(risk);
       var tax=el('div','db-note'); tax.appendChild(el('b','','Tax: ')); tax.appendChild(document.createTextNode(a.tax_note||'')); card.appendChild(tax);
+      card.appendChild(renderRocBox(a));
       var ul=el('ul','db-restrict');
       (a.restrictions||[]).forEach(function(x){ ul.appendChild(el('li','',x)); });
       card.appendChild(ul);

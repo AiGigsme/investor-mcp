@@ -909,11 +909,32 @@ pub fn market_router(
                         serde_json::json!({"amount": amount, "date": ts}),
                     );
                 }
+                // 60 monthly closes ending at `price`; QYLD trends down so the
+                // ROC/lifecycle health proxy has a caution case in fixtures.
+                let trend: f64 = match sym.as_str() {
+                    "QYLD" => -0.25,
+                    "JEPQ" => 0.18,
+                    "MAIN" => 0.05,
+                    "O" => 0.06,
+                    _ => 0.10,
+                };
+                let n = 60i64;
+                let start = price / (1.0 + trend);
+                let mut stamps = Vec::new();
+                let mut closes = Vec::new();
+                for i in 0..n {
+                    let frac = i as f64 / (n - 1) as f64;
+                    let ts = now - (n - 1 - i) * 30 * 86_400;
+                    let close = start * (1.0 + trend * frac);
+                    stamps.push(ts);
+                    closes.push(serde_json::json!((close * 10000.0).round() / 10000.0));
+                }
                 return FakeReply::json(
                     200,
                     serde_json::json!({"chart": {"result": [{
                         "meta": {"symbol": sym, "regularMarketPrice": price, "currency": "USD"},
-                        "timestamp": [],
+                        "timestamp": stamps,
+                        "indicators": {"quote": [{"close": closes}]},
                         "events": {"dividends": divs}
                     }], "error": null}})
                     .to_string(),

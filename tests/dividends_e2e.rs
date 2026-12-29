@@ -99,12 +99,28 @@ fn dividend_bank_top20_tracker_holdings_settings_simulator_and_restrictions() {
         assert!(!a["restrictions"].as_array().unwrap().is_empty(), "{t}");
         assert!(!a["risk_note"].as_str().unwrap().is_empty());
         assert!(!a["tax_note"].as_str().unwrap().is_empty());
+        assert!(!a["roc_risk"].as_str().unwrap().is_empty());
         assert!(!a["schedule_note"].as_str().unwrap().is_empty());
+        assert!(["Healthy", "Watch", "Caution", "No data"]
+            .contains(&a["lifecycle_stage"].as_str().unwrap()));
+        assert!(["good", "warn", "bad", "off"].contains(&a["lifecycle_tone"].as_str().unwrap()));
+        assert!(a["lifecycle_score"].as_f64().unwrap() >= 0.0);
+        assert!(a["estimated_roc_pct"].as_f64().unwrap() >= 0.0);
+        assert!(a["price_change_1y_pct"].is_number() && a["price_change_3y_pct"].is_number());
         assert!(a["error"].is_null(), "{t}: {}", a["error"]);
     }
     let jepq = accounts.iter().find(|a| a["ticker"] == "JEPQ").unwrap();
     assert_eq!(jepq["rank"], 7);
     assert_eq!(jepq["cadence"], "monthly");
+    assert_eq!(jepq["roc_risk"], "Moderate–High");
+    let qyld = accounts.iter().find(|a| a["ticker"] == "QYLD").unwrap();
+    assert_eq!(qyld["roc_risk"], "High");
+    // Fake QYLD price history trends down while distributions stay high:
+    // the lifecycle proxy should flag caution and estimate ROC/erosion.
+    assert_eq!(qyld["lifecycle_stage"], "Caution");
+    assert_eq!(qyld["lifecycle_tone"], "bad");
+    assert!(qyld["estimated_roc_pct"].as_f64().unwrap() > 50.0);
+    assert!(qyld["price_change_1y_pct"].as_f64().unwrap() < 0.0);
     let schd = accounts.iter().find(|a| a["ticker"] == "SCHD").unwrap();
     assert_eq!(schd["cadence"], "quarterly");
     assert_eq!(schd["payout_months"].as_array().unwrap().len(), 4);

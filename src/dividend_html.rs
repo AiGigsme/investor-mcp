@@ -59,7 +59,7 @@ pub fn render(dashboard: bool) -> String {
 
   <div class="db-card">
     <h2>Top 20 dividend accounts available to investors</h2>
-    <p class="db-sub">Curated mix of broad dividend ETFs, monthly options-income ETFs (including JEPQ), REITs/BDCs and defensive dividend stocks commonly available in US brokerage and IRA accounts. Curated for diversification and clarity — not ranked by yield, not a recommendation. <b>Trailing yield</b> = last 12 months' distributions ÷ latest reference price. <b>Annual income / $1,000</b> is per year (divide by 12 for the monthly average); distributions vary and can be cut.</p>
+    <p class="db-sub">Curated mix of broad dividend ETFs, monthly options-income ETFs (including JEPQ), REITs/BDCs and defensive dividend stocks commonly available in US brokerage and IRA accounts. Curated for diversification and clarity — not ranked by yield, not a recommendation. <b>Trailing yield</b> = last 12 months' distributions ÷ latest reference price. <b>Annual income / $1,000</b> is per year (divide by 12 for the monthly average). Each card shows an <b>ROC &amp; lifecycle health</b> indicator: ROC risk is the fund-type tendency; lifecycle health estimates whether trailing distributions are covered by 1-year total return and 1–5-year price trend (green Healthy / amber Watch / red Caution). It is an estimate, not official tax ROC — check the fund's 19a/1099-DIV. Distributions vary and can be cut.</p>
     <div id="db-accounts"></div>
   </div>
 

@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.11.5 — 2026-12-29
+
+- **ROC & lifecycle health indicator per Dividend Bank card**: every top-20 account now
+  carries an **ROC risk tendency** (`Low`, `Low–Moderate`, `Moderate–High`, `High`,
+  with REIT/BDC notes) and a computed **lifecycle health** estimate from public price
+  history + trailing distributions:
+  - Parses 5-year monthly closes from the Yahoo chart response (same request as
+    dividends) and computes 1y/3y/5y price change, estimated 1y total return, estimated
+    **ROC/erosion % of trailing distribution** (the part of yield not covered by 1y
+    total return), and a 0–100 lifecycle score.
+  - Card box shows green **Healthy** (score ≥70), amber **Watch** (40–69) or red
+    **Caution** (<40), ROC-risk tag, estimated ROC %, 1y total return and price changes,
+    with an explicit note that it is an estimate from price trend/yield — **not official
+    tax ROC** (check 19a/1099-DIV).
+  - Verified live: QYLD shows ROC risk High and lifecycle health from its actual price
+    trend; JEPQ shows Moderate–High ROC risk with its current price trend; SCHD/VIG/etc.
+    show Low ROC risk. Fake Yahoo fixture now supplies 60 monthly closes (QYLD declining)
+    so tests exercise Healthy/Watch/Caution.
+- Tests: 134 unit + 42 integration (176 total) with ROC/lifecycle field and QYLD
+  Caution assertions. README/guide updated.
+
 ## 0.11.4 — 2026-12-29
 
 - **Enter holdings as shares or dollars**: manual Dividend Bank cards now have a unit
