@@ -2324,7 +2324,14 @@ const RH_PAGE_CSS: &str = r#"
 .rh-cov-list b{font-size:12.5px;color:#e6eefc}
 .rh-cov-meta{color:var(--muted);font-size:10.5px;margin-top:2px}
 .rh-cov-tools{margin-top:4px;display:flex;flex-wrap:wrap;gap:4px}
-.rh-cov-tools code{font-size:9.5px;border:1px solid var(--line);border-radius:5px;padding:1px 5px;background:rgba(7,11,20,.5);color:#bfd2ef;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.rh-cov-tools code{font-size:9.5px;border:1px solid var(--line);border-radius:5px;padding:1px 5px;background:rgba(7,11,20,.5);color:#bfd2ef;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;cursor:default}
+.rh-info-row{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;flex-wrap:wrap}
+.rh-info-btn{padding:3px 9px;font-size:10px;border-radius:999px;background:rgba(96,165,250,.12);border:1px solid rgba(96,165,250,.45);color:#cfe1ff;white-space:nowrap}
+.rh-info-btn:hover{background:rgba(96,165,250,.22);border-color:rgba(96,165,250,.7)}
+.rh-info-card{margin:8px 0 4px;border:1px solid rgba(96,165,250,.4);border-radius:10px;padding:9px 10px;background:rgba(7,11,20,.55);font-size:11px;line-height:1.5;color:#cbd7ec}
+.rh-info-card ul{margin:4px 0 0;padding-left:16px}
+.rh-info-card li{margin-bottom:3px}
+.rh-info-card code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10px;color:#bfd2ef}
 .rh-toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0 10px}
 .rh-toolbar input[type=search],.rh-toolbar select{background:#070d18;border:1px solid var(--line);color:var(--text);border-radius:9px;padding:7px 9px;font-size:12px}
 .rh-toolbar input[type=search]{flex:1;min-width:210px}
@@ -2589,6 +2596,7 @@ pub fn render_robinhood_page(dashboard: bool) -> String {
     try{ var j=await postJson('/api/trading/cancel',{order_id:id,confirm:'APPROVE'}); window.rhTradeMsg('Cancel sent for '+id+'. '+((j.result_text||'').slice(0,240)),true); await loadAll(true); }
     catch(e){ window.rhTradeMsg('Cancel failed: '+e.message,false); await loadAll(true); }
   };
+  window.rhToggleToolsInfo=function(){ var c=document.getElementById('rh-tools-info'); if(!c) return; c.hidden=!c.hidden; var b=document.getElementById('rh-info-btn'); if(b) b.setAttribute('aria-expanded', c.hidden?'false':'true'); };
   window.rhFilterCatalog=function(){ renderCatalog(); };
   function renderCatalog(){
     var box=document.getElementById('rh-tool-catalog'); if(!box) return;
@@ -2668,16 +2676,18 @@ pub fn render_robinhood_page(dashboard: bool) -> String {
   function renderCoverage(o){
     var cov=o.coverage||{}; var cats=cov.categories||[]; var nm=o.not_managed||[];
     var html='<div class="rh-cov-grid">';
-    html+='<div class="rh-cov-card"><h3>✅ What the Robinhood MCP manages</h3><p class="rh-sec-sub" style="margin-bottom:0">Official Trading MCP tool surface: <b>'+(cov.total_tools||0)+'</b> tools = <b>'+(cov.read_only_tools||0)+'</b> read-only + <b>'+(cov.write_tools||0)+'</b> write. Read-only tools run here; <b>equity review/place/cancel</b> is approval-gated in the trading panel above (switch + your approval + Robinhood approval); all other write tools remain listed only and refused.</p>';
+    html+='<div class="rh-cov-card"><div class="rh-info-row"><h3>✅ What the Robinhood MCP manages</h3><button type="button" class="rh-info-btn" id="rh-info-btn" aria-expanded="false" aria-controls="rh-tools-info" onclick="rhToggleToolsInfo()">ⓘ What are these tools?</button></div><p class="rh-sec-sub" style="margin-bottom:0">Official Trading MCP tool surface: <b>'+(cov.total_tools||0)+'</b> tools = <b>'+(cov.read_only_tools||0)+'</b> read-only + <b>'+(cov.write_tools||0)+'</b> write. These are <b>tool names, not buttons</b> — nothing runs just because it is listed here. Read-only tools can be run only from the <b>Robinhood MCP tool catalog</b> below; <b>equity review/place/cancel</b> is approval-gated in the trading panel above (switch + your approval + Robinhood approval); all other write tools remain listed only and refused.</p>';
+    html+='<div id="rh-tools-info" class="rh-info-card" hidden><b>These are MCP tool names, not order buttons.</b> They come from the official Robinhood Trading MCP catalog; seeing a chip here does not execute it.<ul><li><b>Read-only</b> — lookups such as positions, quotes and accounts. To run one, scroll to the <b>Robinhood MCP tool catalog</b> below, expand that tool, paste JSON arguments and click <b>Run</b>.</li><li><b>Equity order tools</b> (<code>review_equity_order</code>, <code>place_equity_order</code>, <code>cancel_equity_order</code>) — reachable only through the approval-gated trading panel above (manager ON + your approval; Robinhood human approval ON while Require my approval is ON).</li><li><b>Other write tools</b> — listed for transparency only; investor-mcp refuses to call them. Use the Robinhood app.</li></ul></div>';
     if(!cats.length){ html+='<div class="rh-empty">Sign in and refresh tools to list the Robinhood MCP tool catalog.</div>'; }
     else{
       html+='<ul class="rh-cov-list">';
       cats.forEach(function(c){
         var names=(c.tools||[]).map(function(t){return t.name;});
         var shown=names.slice(0,8); var more=names.length-shown.length;
-        var label=c.id==='trading'?(esc(c.count)+' write · equity orders approval-gated'):(c.runnable_in_app?esc(c.count)+' read-only · runnable here':esc(c.count)+' write · listed only');
-        html+='<li><b>'+esc(c.name)+'</b> <span class="rh-badge '+(c.runnable_in_app?'ok':'warn')+'">'+label+'</span>';
-        html+='<div class="rh-cov-tools">'+shown.map(function(n){return '<code>'+esc(n)+'</code>';}).join('')+(more>0?'<code>+' + more + ' more</code>':'')+'</div></li>';
+        var label=c.id==='trading'?(esc(c.count)+' write · equity orders approval-gated'):(c.runnable_in_app?esc(c.count)+' read-only · run in catalog below':esc(c.count)+' write · listed only — refused');
+        var tip=c.runnable_in_app?'Read-only tool name (not a button). Run it from the Robinhood MCP tool catalog below.':'Tool name only — not called by this list.';
+        html+='<li><b>'+esc(c.name)+'</b> <span class="rh-badge '+(c.runnable_in_app?'ok':'warn')+'" title="'+(c.runnable_in_app?'Read-only MCP tool; expand it in the catalog below to run it.':'MCP tool name, not a button.')+'">'+label+'</span>';
+        html+='<div class="rh-cov-tools">'+shown.map(function(n){return '<code title="'+tip+'">'+esc(n)+'</code>';}).join('')+(more>0?'<code>+' + more + ' more</code>':'')+'</div></li>';
       });
       html+='</ul>';
     }
@@ -2829,7 +2839,7 @@ pub fn render_robinhood_page(dashboard: bool) -> String {
     html+='<h2 class="rh-sec-title">What the Robinhood MCP manages — and what it does not</h2><p class="rh-sec-sub">Official Robinhood Trading MCP surface vs everything investor-mcp keeps local. Read-only tools below can be run right in this app. Equity review/place/cancel are reachable only through the approval-gated trading panel above; all other write tools are never called here and are refused.</p>';
     html+=renderCoverage(o);
     html+='<h2 class="rh-sec-title">Robinhood MCP tool catalog</h2><p class="rh-sec-sub">All '+tools.length+' tools returned by `tools/list`. Read-only tools have a JSON arguments box and Run button; equity order tools are approval-gated in the trading panel above; other write tools are listed for transparency and refused.</p>';
-    html+='<div class="rh-toolbar"><input type="search" id="rh-tool-search" placeholder="Search tools (e.g. positions, quotes, order, watchlist)…" oninput="rhFilterCatalog()" autocomplete="off"><select id="rh-tool-filter" onchange="rhFilterCatalog()"><option value="all">All tools</option><option value="read">Read-only (runnable here)</option><option value="write">Write tools (equity orders gated; others refused)</option></select><span class="key-hint" id="rh-tool-count" style="margin:0"></span></div>';
+    html+='<div class="rh-toolbar"><input type="search" id="rh-tool-search" placeholder="Search tools (e.g. positions, quotes, order, watchlist)…" oninput="rhFilterCatalog()" autocomplete="off"><select id="rh-tool-filter" onchange="rhFilterCatalog()"><option value="all">All tools</option><option value="read">Read-only (run in catalog)</option><option value="write">Write tools (equity orders gated; others refused)</option></select><span class="key-hint" id="rh-tool-count" style="margin:0"></span></div>';
     html+='<div class="rh-catalog" id="rh-tool-catalog"></div>';
     root.innerHTML=html;
     renderCatalog();
@@ -3069,6 +3079,11 @@ mod tests {
         assert!(rh.contains("applyTradePrefill"));
         assert!(rh.contains("findTradeQuote"));
         assert!(rh.contains("EntryType") || rh.contains("entryType"));
+        assert!(rh.contains("id=\"rh-info-btn\""));
+        assert!(rh.contains("id=\"rh-tools-info\""));
+        assert!(rh.contains("not order buttons") || rh.contains("not buttons"));
+        assert!(rh.contains("run in catalog below"));
+        assert!(rh.contains("rhToggleToolsInfo"));
         // Static saved HTML stays offline-only (no dashboard trading link).
         let static_opts = PageOptions {
             dashboard: false,

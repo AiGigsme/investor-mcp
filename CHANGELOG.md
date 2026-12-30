@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.13.1 — 2026-12-30
+
+- **Robinhood MCP tool list clarity:** the “What the Robinhood MCP manages” card on
+  `/robinhood` now has an **ⓘ What are these tools?** info button that opens an
+  explanation card: these are MCP tool **names, not buttons**; read-only tools run
+  only from the **Robinhood MCP tool catalog** below; equity order tools are
+  approval-gated in the trading panel; other write tools are refused. Category badges
+  now say **read-only · run in catalog below** / **write · listed only — refused**,
+  chips have tooltips and `cursor: default`, and the catalog filter label matches.
+
 ## 0.13.0 — 2026-12-30
 
 - **“Trade this play →” button on every dashboard strategy card**: the 7 Plays,

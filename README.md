@@ -372,7 +372,9 @@ shadow performance, paper book, AI research, autonomous/unattended trading decis
 approval-setting changes, deposits/withdrawals/tax documents, public data feeds). A
 searchable tool catalog lets you inspect and run any read-only tool right there with a
 JSON arguments box; equity review/place/cancel tools say "approval-gated in panel" and
-all other write tools say "refused here" with a refusal note. Powered by
+all other write tools say "refused here" with a refusal note. An **ⓘ What are these
+tools?** info button on the coverage card explains that the listed names are MCP tool
+names, not buttons; read-only tools run only from the catalog below. Powered by
 `GET /api/robinhood/overview` (read-only calls only; tokens never included).
 
 ### AI Stock Manager — two switches, real orders only with approval
