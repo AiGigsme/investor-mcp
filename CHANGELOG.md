@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.12.1 — 2026-12-30
+
+- **UI clarity:** the **Require my approval** switch is now green when ON (safe default)
+  and red only when OFF (autonomous warning), matching the AI Stock Manager switch.
+  Previously the approval switch was styled red even while ON, which looked unsafe.
+  No trading logic changed.
+
 ## 0.12.0 — 2026-12-29
 
 Safety hardening for the real-order AI Stock Manager after a security/behavior

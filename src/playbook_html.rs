@@ -2266,13 +2266,13 @@ const RH_PAGE_CSS: &str = r#"
 .rh-switch-row{display:flex;gap:10px;flex-wrap:wrap;margin:10px 0}
 .rh-switch{display:flex;align-items:flex-start;gap:9px;border:1px solid var(--line);border-radius:12px;padding:9px 11px;background:rgba(7,11,20,.35);font-size:12px;flex:1;min-width:270px}
 .rh-switch.on{border-color:rgba(52,211,153,.4);background:rgba(52,211,153,.06)}
-.rh-switch.danger.on{border-color:rgba(248,113,113,.5);background:rgba(248,113,113,.06)}
+.rh-switch.danger{border-color:rgba(248,113,113,.55);background:rgba(248,113,113,.07)}
 .rh-toggle{position:relative;width:42px;height:22px;border-radius:999px;border:1px solid var(--line);background:#1e293b;cursor:pointer;padding:0;flex:0 0 42px;margin-top:2px}
 .rh-toggle:after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#94a3b8;transition:.15s}
 .rh-toggle.on{background:rgba(52,211,153,.3);border-color:rgba(52,211,153,.6)}
 .rh-toggle.on:after{left:22px;background:#34d399}
-.rh-toggle.danger.on{background:rgba(248,113,113,.3);border-color:rgba(248,113,113,.6)}
-.rh-toggle.danger.on:after{left:22px;background:#f87171}
+.rh-toggle.danger{background:rgba(248,113,113,.22);border-color:rgba(248,113,113,.6)}
+.rh-toggle.danger:after{background:#f87171}
 .rh-trade-grid{display:grid;grid-template-columns:1.2fr .9fr;gap:12px;margin-top:10px}
 .rh-trade-box{border:1px solid var(--line);border-radius:14px;background:rgba(7,11,20,.35);padding:12px 13px;min-width:0}
 .rh-trade-box h3{margin:0 0 7px;font-size:14px}
@@ -2621,7 +2621,7 @@ pub fn render_robinhood_page(dashboard: bool) -> String {
     html+='<div class="banner" style="margin-top:8px"><b>Risk limits &amp; safety:</b> max '+esc(rl.max_single_position_pct!=null?rl.max_single_position_pct:10)+'% per position · max '+esc(rl.max_risk_per_trade_pct!=null?rl.max_risk_per_trade_pct:1)+'% risk per trade · max '+esc(rl.max_daily_deployed_pct!=null?rl.max_daily_deployed_pct:20)+'% new buys per day across all strategies · refuses to size trades if your Robinhood balance can\'t be read · grade A/B GO plays only · entries only inside the play\'s ET window · breakouts wait for the trigger quote. Today committed: '+esc(fmtUsd(db.committed||0))+(db.date?(' ('+esc(db.date)+')'):'')+'.</div>';
     html+='<div class="rh-switch-row">';
     html+='<div class="rh-switch '+(active?'on':'')+'"><button type="button" class="rh-toggle '+(active?'on':'')+'" id="rh-manager-toggle" aria-label="AI Stock Manager switch" aria-pressed="'+(active?'true':'false')+'" onclick="rhToggleManager()"></button><div><b>AI Stock Manager: '+(active?'ON':'OFF')+'</b><div class="rh-cov-meta">Default OFF. When ON, it checks today\'s saved grade A/B GO plays inside their ET windows, sizes from your real Robinhood balance within the risk limits, manages exits, and either queues proposals or submits according to the approval switch. Background check every 20s while the dashboard is open. Turning it OFF cancels orders it placed that are still open.</div></div></div>';
-    html+='<div class="rh-switch danger '+(req?'on':'')+'"><button type="button" class="rh-toggle danger '+(req?'on':'')+'" id="rh-approval-toggle" aria-label="Require my approval switch" aria-pressed="'+(req?'true':'false')+'" onclick="rhToggleApproval()"></button><div><b>Require my approval: '+(req?'ON':'OFF')+'</b><div class="rh-cov-meta">'+approvalNote+'</div></div></div>';
+    html+='<div class="rh-switch '+(req?'on':'danger')+'"><button type="button" class="rh-toggle '+(req?'on':'danger')+'" id="rh-approval-toggle" aria-label="Require my approval switch" aria-pressed="'+(req?'true':'false')+'" onclick="rhToggleApproval()"></button><div><b>Require my approval: '+(req?'ON':'OFF')+'</b><div class="rh-cov-meta">'+approvalNote+'</div></div></div>';
     html+='</div>';
     if(t.reasons && t.reasons.length) html+='<div class="banner amber" style="margin-top:8px"><b>Not ready:</b> '+t.reasons.map(esc).join(' · ')+'</div>';
     if(t.warnings && t.warnings.length) html+='<div class="banner amber" style="margin-top:8px"><b>Warnings:</b> '+t.warnings.map(esc).join(' · ')+'</div>';
