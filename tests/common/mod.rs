@@ -229,7 +229,7 @@ pub const FIXTURE_SYMBOLS: &[&str] = &[
     "AAPL", "MSFT", "SPY", "NVDA", "QQQ", "IWM", "XLK", "XLF", "XLE", "XLV", "XLY", "XLP", "XLI",
     "XLU", "GLD", "TLT", "SH", "PSQ", "AMZN", "GOOGL", "META", "TSLA", "AVGO", "NFLX", "AMD",
     "JPM", "COST", "DIA", "F", "SOFI", "AAL", "BAC", "INTC", "PFE", "CMCSA", "HBAN", "SNDL",
-    "PLUG", "SOUN", "RIG", "TLRY",
+    "PLUG", "SOUN", "RIG", "TLRY", "SCHD", "JEPI", "JEPQ", "QYLD",
 ];
 
 pub const SMALL_PRICE_FIXTURES: &[&str] = &["SNDL", "PLUG", "SOUN", "RIG", "TLRY"];

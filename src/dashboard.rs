@@ -1013,6 +1013,15 @@ pub fn serve_dashboard(
                         &v.to_string(),
                     )
                 }
+                ("GET", "/core") => {
+                    let v = crate::core::build(cfg, http, now_unix());
+                    let html = crate::core_html::render(&v, true, Some(&dashboard_links()));
+                    respond(&mut stream, 200, "OK", "text/html; charset=utf-8", &html)
+                }
+                ("GET", "/api/core") => {
+                    let v = crate::core::build(cfg, http, now_unix());
+                    respond(&mut stream, 200, "OK", "application/json", &v.to_string())
+                }
                 ("GET", "/summary") => {
                     match strategies::strategy_summary(cfg, http, now_unix()) {
                         Ok(summary) => {

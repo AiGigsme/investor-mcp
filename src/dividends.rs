@@ -1155,6 +1155,14 @@ fn accounts_json(live: &[LiveAccount]) -> Vec<Value> {
 /// Full tracker data: top 20 live dividend metrics, saved bank state, income
 /// calendar, snowball projections and payout/selling/tax rules. Read-only
 /// except local state read.
+/// ROC-risk tendency for a curated ticker (None if not in the top-20 list).
+pub fn roc_risk_for(ticker: &str) -> Option<&'static str> {
+    TOP20
+        .iter()
+        .find(|a| a.ticker.eq_ignore_ascii_case(ticker.trim()))
+        .map(|a| a.roc_risk)
+}
+
 pub fn bank_json(cfg: &Config, http: &HttpClient, now: f64) -> Value {
     let live = fetch_all(cfg, http, now);
     let st = read_state(cfg);

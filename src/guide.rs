@@ -113,12 +113,17 @@ example, management plan, hard exit) and one shadow-performance ledger:
   from read-only MCP `get_equity_positions` (market value) and take precedence over
   manual amounts while held; refresh dividends to re-sync. Research/tracker only; not a
   brokerage account and never places orders.
+- **Core Strategies** (dashboard `/core`, CLI `investor-mcp core`, API `/api/core`):
+  three long-only, monthly-rebalanced systematic ETF research models from public
+  5-year daily bars — Multi-Factor Rotation, Risk Parity + Dual Momentum, and Income
+  & Hedge Overlay — with current allocations, factor tables, SPY-relative backtests
+  (CAGR/vol/Sharpe/max drawdown), methodology and no-order research disclaimer.
 - **Dashboard activity indicator**: slow page navigations/refreshes (Strategy Summary,
-  strategy slates, Dividend Bank, Robinhood, Trade Intelligence) show an animated
+  strategy slates, Core Strategies, Dividend Bank, Robinhood, Trade Intelligence) show an animated
   overlay with spinner/bars/message until the new page arrives.
 - Dashboard pages: `/` (7 Plays), `/daily-mover`, `/ride-sell`, `/smalls`, `/mind-move`,
   `/intelligence` (Check a trade + History + visual guidance + knowledge map),
-  `/dividends` (Dividend Bank), `/summary` and `/robinhood` (approval-gated AI Stock
+  `/core` (Core Strategies), `/dividends` (Dividend Bank), `/summary` and `/robinhood` (approval-gated AI Stock
   Manager + in-app OAuth), with nav links and a shadow-performance panel on each
   strategy page.
 
@@ -592,6 +597,19 @@ size when available (else $10,000); set `INVESTOR_ACCOUNT_SIZE` to override.
   targets 1.5R/2.5R, hard exit 15:50 ET on `exit_by`) and judged by Trade Intelligence.
   ADJUST/NO_GO picks remain on the page for reading; the AI Stock Manager acts only on GO.
 - Each play carries `pick` with source (ai/mind_fallback), provider, model and why.
+
+## Core Strategies (systematic ETF models)
+
+Dashboard `/core` / CLI `investor-mcp core` / API `/api/core` adds three transparent
+long-only monthly ETF models (research, no orders): **Multi-Factor Rotation** (11
+broad/sector ETFs ranked by 6m/3m momentum, 100-day trend and low-volatility; top 3
+inverse-vol weighted, cash fallback), **Risk Parity + Dual Momentum** (SPY/IWM/TLT/
+GLD/XLU filtered by absolute momentum + 100-day trend, top 3 inverse-vol weighted),
+and **Income & Hedge Overlay** (SCHD/JEPI/JEPQ/QYLD/XLP/XLV/XLU ranked with ROC-risk
+penalty; top 2 income sleeve plus TLT/GLD/cash hedge sleeve that shifts defensive in
+risk-off markets). Backtests use daily closes, 21-day rebalance and 5 bps turnover
+cost; no taxes, fund fees, dividends or slippage beyond that cost. Not JPMorgan
+proprietary strategies and not forecasts.
 
 ## Shadow performance & Strategy Summary
 - CLI: `investor-mcp summary [--json] [--open]`

@@ -1,0 +1,460 @@
+//! HTML renderer for the Core Strategies page (`/core`).
+
+use crate::playbook_html::{busy_overlay_html, dashboard_links, nav_html, BUSY_JS, CSS};
+use serde_json::Value;
+use std::collections::HashMap;
+
+const CORE_CSS: &str = r#"
+.core-hero-note{font-size:11.5px;color:#c6d4ea;line-height:1.55}
+.core-card{border:1px solid var(--line);border-radius:16px;background:linear-gradient(180deg,rgba(18,30,52,.78),rgba(9,14,26,.6));padding:14px 15px;margin-top:12px}
+.core-head{display:flex;justify-content:space-between;gap:10px;align-items:flex-start;flex-wrap:wrap;margin-bottom:4px}
+.core-head h2{margin:0;font-size:19px;letter-spacing:-.01em}
+.core-badge{font-size:9px;font-weight:850;letter-spacing:.08em;text-transform:uppercase;border:1px solid rgba(96,165,250,.45);color:#bfdbfe;background:rgba(96,165,250,.1);border-radius:999px;padding:3px 8px;white-space:nowrap}
+.core-badge.ok{color:var(--green);border-color:rgba(52,211,153,.45);background:rgba(52,211,153,.08)}
+.core-badge.warn{color:var(--amber);border-color:rgba(251,191,36,.45);background:rgba(251,191,36,.08)}
+.core-sub{font-size:12px;color:var(--muted);line-height:1.5;margin:2px 0 8px}
+.core-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(126px,1fr));gap:7px;margin:8px 0}
+.core-metric{border:1px solid var(--line);border-radius:10px;padding:7px 9px;background:rgba(7,11,20,.42)}
+.core-metric span{display:block;font-size:9px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);font-weight:800;margin-bottom:2px}
+.core-metric b{font-size:14px;display:block}
+.core-metric small{font-size:10px;color:var(--muted)}
+.core-alloc{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:6px;margin:8px 0}
+.core-alloc-row{display:flex;flex-direction:column;gap:3px;font-size:11px}
+.core-alloc-top{display:flex;justify-content:space-between;gap:8px}
+.core-bar{height:7px;border-radius:999px;background:rgba(148,163,184,.16);overflow:hidden}
+.core-bar i{display:block;height:100%;border-radius:999px;background:linear-gradient(90deg,var(--blue),var(--green))}
+.core-table-wrap{overflow-x:auto;margin-top:9px}
+.core-table{width:100%;border-collapse:collapse;font-size:11px;min-width:700px}
+.core-table th{font-size:9px;text-transform:uppercase;letter-spacing:.07em;color:var(--muted);text-align:right;padding:5px 6px;border-bottom:1px solid var(--line);white-space:nowrap}
+.core-table th:first-child,.core-table td:first-child{text-align:left}
+.core-table td{text-align:right;padding:5px 6px;border-bottom:1px dashed rgba(148,163,184,.13);white-space:nowrap}
+.core-table td.l, .core-table th.l{text-align:left}
+.core-table tr.sel{background:rgba(52,211,153,.07)}
+.core-table .muted{color:var(--muted)}
+.core-table .pos{color:var(--green)}
+.core-table .neg{color:var(--red)}
+.roc-high{color:#fecaca;border-color:rgba(248,113,113,.55);background:rgba(248,113,113,.1)}
+.roc-mod{color:#fde68a;border-color:rgba(251,191,36,.5);background:rgba(251,191,36,.08)}
+.roc-low{color:#bbf7d0;border-color:rgba(52,211,153,.45);background:rgba(52,211,153,.08)}
+.core-regime-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}
+.core-note{font-size:11px;color:var(--muted);line-height:1.5;margin-top:7px}
+.core-disclaimer{margin-top:14px;border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:rgba(7,11,20,.4);font-size:11px;color:var(--muted);line-height:1.55}
+@media print{.core-card,.core-disclaimer{border-color:#bbb;background:#fff;color:#111}.core-table th,.core-table td{color:#111}}
+"#;
+
+fn esc(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 8);
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+fn s<'a>(v: &'a Value, key: &str) -> &'a str {
+    v.get(key).and_then(|x| x.as_str()).unwrap_or("")
+}
+
+fn f(v: &Value, key: &str) -> f64 {
+    v.get(key).and_then(|x| x.as_f64()).unwrap_or(0.0)
+}
+
+fn pct(x: f64) -> String {
+    format!("{x:+.2}%")
+}
+
+fn pct_plain(x: f64) -> String {
+    format!("{x:.2}%")
+}
+
+fn num2(x: f64) -> String {
+    format!("{x:.2}")
+}
+
+fn sign_cls(x: f64) -> &'static str {
+    if x > 0.0 {
+        "pos"
+    } else if x < 0.0 {
+        "neg"
+    } else {
+        "muted"
+    }
+}
+
+fn metric_card(label: &str, main: &str, sub: &str) -> String {
+    format!(
+        "<div class=\"core-metric\"><span>{}</span><b>{}</b><small>{}</small></div>",
+        esc(label),
+        esc(main),
+        esc(sub)
+    )
+}
+
+fn render_metrics(st: &Value) -> String {
+    let m = &st["metrics"];
+    let b = &st["benchmark"];
+    let mut h = String::from("<div class=\"core-metrics\">");
+    h.push_str(&metric_card(
+        "CAGR (model)",
+        &pct(f(m, "cagr_pct")),
+        &format!("SPY {}", pct(f(b, "cagr_pct"))),
+    ));
+    h.push_str(&metric_card(
+        "Total return",
+        &pct(f(m, "total_return_pct")),
+        &format!("SPY {}", pct(f(b, "total_return_pct"))),
+    ));
+    h.push_str(&metric_card(
+        "Volatility",
+        &pct_plain(f(m, "volatility_pct")),
+        &format!("SPY {}", pct_plain(f(b, "volatility_pct"))),
+    ));
+    h.push_str(&metric_card(
+        "Sharpe (rf 0)",
+        &num2(f(m, "sharpe")),
+        &format!("SPY {}", num2(f(b, "sharpe"))),
+    ));
+    h.push_str(&metric_card(
+        "Max drawdown",
+        &pct(f(m, "max_drawdown_pct")),
+        &format!("SPY {}", pct(f(b, "max_drawdown_pct"))),
+    ));
+    h.push_str(&metric_card(
+        "Rebalances",
+        &format!("{}", f(m, "rebalances") as i64),
+        &format!(
+            "avg turnover {} · 5 bps",
+            pct_plain(f(m, "avg_turnover_pct"))
+        ),
+    ));
+    h.push_str("</div>");
+    let start = s(m, "start_date");
+    let end = s(m, "end_date");
+    let days = m["trading_days"].as_u64().unwrap_or(0);
+    h.push_str(&format!(
+        "<div class=\"core-note\">Backtest window {} → {} ({} trading days), daily closes, 5 bps modeled cost per unit turnover, no taxes/dividends/slippage/leverage. SPY is the buy-and-hold benchmark over the same window.</div>",
+        esc(start), esc(end), days
+    ));
+    h
+}
+
+fn render_allocation(alloc: &Value) -> String {
+    let arr = alloc.as_array().cloned().unwrap_or_default();
+    if arr.is_empty() {
+        return "<div class=\"core-note\">100% cash — no asset passed the model filters.</div>"
+            .into();
+    }
+    let mut h = String::from("<div class=\"core-alloc\">");
+    for row in arr {
+        let w = f(&row, "weight_pct").clamp(0.0, 100.0);
+        let sym = s(&row, "symbol");
+        let name = s(&row, "name");
+        h.push_str(&format!(
+            "<div class=\"core-alloc-row\"><div class=\"core-alloc-top\"><b>{} · {}</b><span>{:.1}%</span></div><div class=\"core-bar\"><i style=\"width:{:.1}%\"></i></div><div class=\"core-note\" style=\"margin-top:0\">{}</div></div>",
+            esc(sym), esc(name), w, w, esc(name)
+        ));
+    }
+    h.push_str("</div>");
+    h
+}
+
+fn roc_badge(tag: &str) -> String {
+    let t = tag.trim();
+    if t.is_empty() || t == "—" {
+        return "<span class=\"core-badge\">n/a</span>".into();
+    }
+    let low = t.to_ascii_lowercase();
+    let cls = if low.contains("high") && !low.contains("moderate") {
+        "roc-high"
+    } else if low.starts_with("moderate") || low.contains("moderate") {
+        if low.starts_with("low") {
+            "roc-low"
+        } else {
+            "roc-mod"
+        }
+    } else {
+        "roc-low"
+    };
+    format!("<span class=\"core-badge {}\">{}</span>", cls, esc(t))
+}
+
+fn render_factor_table(st: &Value) -> String {
+    let mut h = String::from("<div class=\"core-table-wrap\"><table class=\"core-table\"><thead><tr><th class=\"l\">ETF</th><th class=\"l\">Role</th><th>3m mom</th><th>6m mom</th><th>Trend vs 100d</th><th>63d vol</th><th>Factor score</th><th class=\"l\">Status</th><th>Weight</th></tr></thead><tbody>");
+    for r in st["universe"].as_array().into_iter().flatten() {
+        let selected = r["selected"].as_bool().unwrap_or(false);
+        let status = if selected {
+            "Selected".to_string()
+        } else if r["eligible"].as_bool().unwrap_or(false) {
+            "Eligible (not top 3)".to_string()
+        } else {
+            "Filtered out".to_string()
+        };
+        h.push_str(&format!(
+            "<tr class=\"{}\"><td class=\"l\"><b>{}</b><br><span class=\"muted\">{}</span></td><td class=\"l\">{}</td><td class=\"{}\">{}</td><td class=\"{}\">{}</td><td class=\"{}\">{}</td><td>{}</td><td>{:.1}</td><td class=\"l\">{}</td><td>{:.1}%</td></tr>",
+            if selected { "sel" } else { "" },
+            esc(s(r, "symbol")),
+            esc(s(r, "name")),
+            esc(s(r, "class")),
+            sign_cls(f(r, "mom3_pct")),
+            pct(f(r, "mom3_pct")),
+            sign_cls(f(r, "mom6_pct")),
+            pct(f(r, "mom6_pct")),
+            sign_cls(f(r, "trend_pct")),
+            pct(f(r, "trend_pct")),
+            pct_plain(f(r, "vol_pct")),
+            f(r, "score_100"),
+            esc(&status),
+            f(r, "weight_pct")
+        ));
+    }
+    h.push_str("</tbody></table></div>");
+    h
+}
+
+fn render_risk_table(st: &Value) -> String {
+    let mut h = String::from("<div class=\"core-table-wrap\"><table class=\"core-table\"><thead><tr><th class=\"l\">Asset</th><th class=\"l\">Role</th><th>6m momentum</th><th>Trend vs 100d</th><th>63d vol</th><th class=\"l\">Dual-momentum filter</th><th>Weight</th></tr></thead><tbody>");
+    for r in st["universe"].as_array().into_iter().flatten() {
+        let selected = r["selected"].as_bool().unwrap_or(false);
+        let eligible = r["eligible"].as_bool().unwrap_or(false);
+        let status = if selected {
+            "Selected · inverse-vol"
+        } else if eligible {
+            "Eligible (not top 3)"
+        } else {
+            "Failed trend/momentum"
+        };
+        h.push_str(&format!(
+            "<tr class=\"{}\"><td class=\"l\"><b>{}</b><br><span class=\"muted\">{}</span></td><td class=\"l\">{}</td><td class=\"{}\">{}</td><td class=\"{}\">{}</td><td>{}</td><td class=\"l\">{}</td><td>{:.1}%</td></tr>",
+            if selected { "sel" } else { "" },
+            esc(s(r, "symbol")),
+            esc(s(r, "name")),
+            esc(s(r, "class")),
+            sign_cls(f(r, "mom6_pct")),
+            pct(f(r, "mom6_pct")),
+            sign_cls(f(r, "trend_pct")),
+            pct(f(r, "trend_pct")),
+            pct_plain(f(r, "vol_pct")),
+            if eligible { format!("{} · {}", esc(status), "") } else { esc(status) },
+            f(r, "weight_pct")
+        ));
+    }
+    h.push_str("</tbody></table></div>");
+    h
+}
+
+fn render_income_table(st: &Value) -> String {
+    let mut h = String::from("<div class=\"core-table-wrap\"><table class=\"core-table\"><thead><tr><th class=\"l\">Income ETF</th><th class=\"l\">Role</th><th class=\"l\">ROC risk</th><th>6m momentum</th><th>63d vol</th><th>1y max DD</th><th>Score</th><th class=\"l\">Sleeve</th><th>Weight</th></tr></thead><tbody>");
+    for r in st["universe"].as_array().into_iter().flatten() {
+        let selected = r["selected"].as_bool().unwrap_or(false);
+        h.push_str(&format!(
+            "<tr class=\"{}\"><td class=\"l\"><b>{}</b><br><span class=\"muted\">{}</span></td><td class=\"l\">{}</td><td class=\"l\">{}</td><td class=\"{}\">{}</td><td>{}</td><td>{}</td><td>{:.1}</td><td class=\"l\">{}</td><td>{:.1}%</td></tr>",
+            if selected { "sel" } else { "" },
+            esc(s(r, "symbol")),
+            esc(s(r, "name")),
+            esc(s(r, "class")),
+            roc_badge(s(r, "roc_risk")),
+            sign_cls(f(r, "mom6_pct")),
+            pct(f(r, "mom6_pct")),
+            pct_plain(f(r, "vol_pct")),
+            pct(f(r, "max_dd_1y_pct")),
+            f(r, "score_100"),
+            if selected { "Selected" } else { "Not selected" },
+            f(r, "weight_pct")
+        ));
+    }
+    h.push_str("</tbody></table></div>");
+    h
+}
+
+fn strategy_table(st: &Value) -> String {
+    match s(st, "id") {
+        "multi_factor" => render_factor_table(st),
+        "risk_parity" => render_risk_table(st),
+        "income_overlay" => render_income_table(st),
+        _ => String::new(),
+    }
+}
+
+fn render_strategy(st: &Value) -> String {
+    let id = s(st, "id");
+    let regime_on = st["regime"]["risk_on"].as_bool();
+    let regime_cls = match regime_on {
+        Some(true) => "ok",
+        Some(false) => "warn",
+        None => "",
+    };
+    let mut h = String::from("<section class=\"core-card\" id=\"core-");
+    h.push_str(&esc(id));
+    h.push_str("\"><div class=\"core-head\"><div><h2>");
+    h.push_str(&esc(s(st, "name")));
+    h.push_str("</h2><span class=\"core-badge\">");
+    h.push_str(&esc(s(st, "badge")));
+    h.push_str("</span></div><span class=\"core-badge ");
+    h.push_str(regime_cls);
+    h.push_str("\">");
+    h.push_str(&esc(s(&st["regime"], "label")));
+    h.push_str("</span></div><p class=\"core-sub\">");
+    h.push_str(&esc(s(st, "description")));
+    h.push_str("</p>");
+    h.push_str(&format!(
+        "<div class=\"core-regime-row\"><span class=\"chip\">Model: {}</span><span class=\"chip\">Rebalance: {}</span><span class=\"chip\">Benchmark: SPY</span></div>",
+        esc(s(st, "name")),
+        esc(s(st, "rebalance"))
+    ));
+    h.push_str(&render_metrics(st));
+    h.push_str("<div class=\"rh-sec-title\" style=\"font-size:13px;margin:9px 0 2px\">Current target allocation</div>");
+    h.push_str(&render_allocation(&st["allocation"]));
+    if !s(&st["regime"], "note").is_empty() {
+        h.push_str(&format!(
+            "<div class=\"banner\" style=\"margin-top:8px\">{} </div>",
+            esc(s(&st["regime"], "note"))
+        ));
+    }
+    if !s(&st["regime"], "roc_note").is_empty() {
+        h.push_str(&format!(
+            "<div class=\"core-note\">{}</div>",
+            esc(s(&st["regime"], "roc_note"))
+        ));
+    }
+    h.push_str("<div class=\"rh-sec-title\" style=\"font-size:13px;margin:11px 0 2px\">Factor / allocation detail</div>");
+    h.push_str(&strategy_table(st));
+    h.push_str("<details style=\"margin-top:10px\"><summary>Method, assumptions &amp; limitations</summary><div class=\"dbody\"><p>");
+    h.push_str(&esc(s(st, "methodology")));
+    h.push_str("</p><p class=\"muted\">Public daily bars from Robinhood; no look-ahead (signals use closes through the rebalance day, returns start next day close). Survivorship/ETF-proxy bias, dividends not reinvested in price backtest, no taxes or slippage beyond the modeled 5 bps turnover cost. This is a research model, not investment advice and not a JPMorgan product or forecast.</p></div></details>");
+    h.push_str("</section>");
+    h
+}
+
+pub fn render(data: &Value, dashboard: bool, links: Option<&HashMap<String, String>>) -> String {
+    let owned_links;
+    let links = match links {
+        Some(l) => l,
+        None => {
+            owned_links = dashboard_links();
+            &owned_links
+        }
+    };
+    let mut html = String::with_capacity(80_000);
+    html.push_str("<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">");
+    html.push_str("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">");
+    html.push_str("<meta name=\"color-scheme\" content=\"dark\">");
+    html.push_str("<title>Core Strategies — investor-mcp</title><style>");
+    html.push_str(CSS);
+    html.push_str(CORE_CSS);
+    html.push_str("</style></head><body>");
+    if dashboard {
+        html.push_str(busy_overlay_html());
+    }
+    html.push_str("<div class=\"wrap\">");
+    html.push_str(&nav_html("core", links));
+
+    html.push_str("<header class=\"hero\"><div class=\"topline\"><div class=\"brand\">INVESTOR<span>·</span>MCP<em>CORE STRATEGIES</em></div><div class=\"hero-actions\">");
+    if dashboard {
+        html.push_str("<button type=\"button\" onclick=\"if(window.__busyShow)window.__busyShow('Refreshing Core Strategies — fetching 5-year ETF history and running monthly rebalances…');location.reload()\">↻ Refresh</button>");
+    }
+    html.push_str(
+        "<button type=\"button\" onclick=\"window.print()\">Print / PDF</button></div></div>",
+    );
+    html.push_str("<div class=\"hero-main\"><div><p class=\"eyebrow\">Systematic portfolio models · monthly rebalance · long-only ETF proxies</p><h1>Core <span>strategies</span></h1><p class=\"lede\">Three transparent institutional-style models built from public ETF daily bars: multi-factor rotation, risk parity with dual momentum, and an income + hedge overlay. Research only — this page never places orders.</p></div>");
+    let reg = &data["market_regime"];
+    let reg_on = reg["risk_on"].as_bool().unwrap_or(false);
+    let reg_sub = format!(
+        "SPY {} · 100d trend {} · 3m {} · 6m {}",
+        pct_plain(f(reg, "trend_pct")),
+        pct(f(reg, "trend_pct")),
+        pct(f(reg, "mom3_pct")),
+        pct(f(reg, "mom6_pct"))
+    );
+    html.push_str(&format!(
+        "<div class=\"regime {}\"><span class=\"regime-k\">SPY regime</span><b>{}</b><small>{}</small></div>",
+        if reg_on { "regime-risk_on" } else { "regime-cautious" },
+        if reg_on { "Risk-on" } else { "Cautious / risk-off" },
+        reg_sub
+    ));
+    html.push_str("</div></div><div class=\"chips\">");
+    html.push_str(&format!(
+        "<span class=\"chip\">Models <b>{}</b></span>",
+        data["strategies"].as_array().map(|a| a.len()).unwrap_or(0)
+    ));
+    html.push_str(&format!(
+        "<span class=\"chip\">As of <b>{}</b></span>",
+        esc(s(data, "as_of_date"))
+    ));
+    html.push_str("<span class=\"chip\">Benchmark <b>SPY</b></span>");
+    html.push_str("<span class=\"chip\">Cost model <b>5 bps turnover</b></span>");
+    html.push_str("<span class=\"chip\">Orders <b>none — research only</b></span>");
+    html.push_str("</div></header>");
+
+    html.push_str("<div class=\"banner\" style=\"margin-top:12px\"><b>What these are:</b> transparent retail-accessible versions of institutional strategy families — <b>factor rotation</b>, <b>risk parity / dual momentum</b>, and <b>hedged income overlay</b>. They are not JPMorgan proprietary strategies, not optimized forecasts, and their backtests use simplified daily closes. Use them as allocation research, not as a guarantee.</div>");
+
+    let errors = data["errors"].as_array().cloned().unwrap_or_default();
+    if !errors.is_empty() {
+        html.push_str("<details class=\"banner amber\" style=\"margin-top:10px\"><summary><b>Data gaps / skipped inputs</b></summary><ul>");
+        for e in errors {
+            html.push_str(&format!("<li>{}</li>", esc(e.as_str().unwrap_or(""))));
+        }
+        html.push_str("</ul></details>");
+    }
+
+    let strategies = data["strategies"].as_array().cloned().unwrap_or_default();
+    if strategies.is_empty() {
+        html.push_str("<div class=\"banner amber\" style=\"margin-top:12px\">No core strategy could be computed — check public market-data connectivity and refresh.</div>");
+    }
+    for st in &strategies {
+        html.push_str(&render_strategy(st));
+    }
+
+    html.push_str("<div class=\"core-disclaimer\"><b>Research, not advice.</b> These models use liquid ETF proxies, monthly rebalancing, long-only weights and simplified daily-close backtests. They do not include taxes, fund fees (expense ratios), bid/ask spreads beyond the 5 bps turnover assumption, or dividends reinvested in the price series. Backtests are hypothetical and not achievable returns. ETF proxies can differ from the strategy they represent; covered-call/ROC ETFs can erode NAV. No orders are placed from this page — equity orders go only through the approval-gated AI Stock Manager / Robinhood ticket on <a href=\"/robinhood\">/robinhood</a>.</div>");
+    html.push_str("<footer class=\"foot\"><div><b>Method summary:</b> monthly signals from 63/126-day momentum, 100-day trend and 63-day realized volatility; inverse-vol weights capped at 50%; 21-trading-day rebalance; 5 bps turnover cost. See each model’s Method details.</div></footer>");
+    html.push_str("</div>");
+    if dashboard {
+        html.push_str("<script>");
+        html.push_str(BUSY_JS);
+        html.push_str("</script>");
+    }
+    html.push_str("</body></html>");
+    html
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn core_page_renders_strategies_and_disclaimer() {
+        let data = json!({
+            "ok": true,
+            "as_of_date": "2026-12-30",
+            "market_regime": {"risk_on": true, "trend_pct": 2.1, "mom3_pct": 1.0, "mom6_pct": 5.0},
+            "strategies": [{
+                "id": "multi_factor",
+                "name": "Multi-Factor Rotation",
+                "badge": "SYSTEMATIC · MONTHLY",
+                "description": "test desc",
+                "methodology": "test method",
+                "rebalance": "Monthly (21 trading days)",
+                "regime": {"label": "3 selected", "note": "Current picks: SPY", "risk_on": true},
+                "universe": [{"symbol":"SPY","name":"S&P 500 ETF","class":"US large cap","mom3_pct":1.0,"mom6_pct":5.0,"trend_pct":2.0,"vol_pct":10.0,"score_100":80.0,"eligible":true,"selected":true,"weight_pct":60.0}],
+                "allocation": [{"symbol":"SPY","name":"S&P 500 ETF","weight_pct":60.0},{"symbol":"CASH","name":"Cash / T-bill reserve","weight_pct":40.0}],
+                "metrics": {"cagr_pct": 8.0,"total_return_pct": 20.0,"volatility_pct": 11.0,"sharpe": 0.7,"max_drawdown_pct": -9.0,"start_date":"2023-01-01","end_date":"2026-12-30","trading_days":1000,"rebalances":30,"avg_turnover_pct":25.0},
+                "benchmark": {"cagr_pct": 10.0,"total_return_pct": 25.0,"volatility_pct": 15.0,"sharpe": 0.6,"max_drawdown_pct": -12.0}
+            }],
+            "errors": []
+        });
+        let html = render(&data, true, None);
+        assert!(html.contains("Core <span>strategies</span>"));
+        assert!(html.contains("Multi-Factor Rotation"));
+        assert!(html.contains("Current target allocation"));
+        assert!(html.contains("SPY"));
+        assert!(html.contains("Research, not advice."));
+        assert!(html.contains("no orders") || html.contains("No orders"));
+        assert!(html.contains("id=\"busy-overlay\""));
+    }
+}

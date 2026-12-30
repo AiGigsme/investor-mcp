@@ -327,6 +327,7 @@ pub(crate) const BUSY_JS: &str = r#"(function(){
     '/ride-sell':'Building Ride & Sell — checking earnings dates and price histories. This can take a moment…',
     '/smalls':'Building Smalls — scanning $1–$5 stocks with the mind review. This can take a moment…',
     '/mind-move':'Building Mind Move — asking the models and checking history. This can take a moment…',
+    '/core':'Building Core Strategies — fetching 5-year ETF history and running monthly rebalances…',
     '/dividends':'Loading Dividend Bank — refreshing dividends and Robinhood positions…',
     '/intelligence':'Loading Trade Intelligence…',
     '/robinhood':'Loading Robinhood connection and positions…'
@@ -1191,6 +1192,7 @@ pub fn dashboard_links() -> HashMap<String, String> {
     m.insert("ride_sell".into(), "/ride-sell".into());
     m.insert("smalls".into(), "/smalls".into());
     m.insert("mind_move".into(), "/mind-move".into());
+    m.insert("core".into(), "/core".into());
     m.insert("orchestrator".into(), "/intelligence".into());
     m.insert("dividends".into(), "/dividends".into());
     m.insert("summary".into(), "/summary".into());
@@ -1205,6 +1207,7 @@ pub(crate) fn nav_html(active: &str, links: &HashMap<String, String>) -> String 
         ("ride_sell", "Ride & Sell"),
         ("smalls", "Smalls"),
         ("mind_move", "Mind Move"),
+        ("core", "Core Strategies"),
         ("orchestrator", "Trade Intelligence"),
         ("dividends", "Dividend Bank"),
         ("summary", "Strategy Summary"),

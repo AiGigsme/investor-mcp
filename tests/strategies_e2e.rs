@@ -2537,3 +2537,59 @@ fn trading_timeout_reports_unknown_outcome_and_refuses_new_ref_id() {
     let _ = child.kill();
     let _ = child.wait();
 }
+
+#[test]
+fn core_strategies_page_api_and_cli_return_three_models() {
+    let fake = FakeServer::start(market_router());
+    let dir = tempdir().unwrap();
+    let env = fake.env(dir.path());
+    let (mut child, addr) = dashboard_start(&env);
+
+    let (_, _, home) = http_req(&addr, "GET", "/");
+    assert!(home.contains("href=\"/core\""));
+    assert!(home.contains(">Core Strategies</a>"));
+
+    let (status, ctype, body) = http_req(&addr, "GET", "/core");
+    assert_eq!(status, 200, "{body}");
+    assert!(ctype.contains("text/html"));
+    for needle in [
+        "Core <span>strategies</span>",
+        "Multi-Factor Rotation",
+        "Risk Parity + Dual Momentum",
+        "Income &amp; Hedge Overlay",
+        "Current target allocation",
+        "Research, not advice.",
+    ] {
+        assert!(body.contains(needle), "missing {needle}");
+    }
+
+    let (status, ctype, body) = http_req(&addr, "GET", "/api/core");
+    assert_eq!(status, 200, "{body}");
+    assert!(ctype.contains("application/json"));
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["ok"], true);
+    let strategies = v["strategies"].as_array().unwrap();
+    assert_eq!(strategies.len(), 3, "{v}");
+    let ids: Vec<&str> = strategies
+        .iter()
+        .map(|s| s["id"].as_str().unwrap())
+        .collect();
+    assert!(
+        ids.contains(&"multi_factor")
+            && ids.contains(&"risk_parity")
+            && ids.contains(&"income_overlay")
+    );
+    for st in strategies {
+        assert!(st["metrics"]["cagr_pct"].is_number(), "{st}");
+        assert!(st["benchmark"]["cagr_pct"].is_number(), "{st}");
+        assert!(!st["allocation"].as_array().unwrap().is_empty(), "{st}");
+        assert!(!st["universe"].as_array().unwrap().is_empty(), "{st}");
+        assert!(!st["methodology"].as_str().unwrap().is_empty());
+    }
+    let cli = run_json(&["core", "--json"], &env, None);
+    assert_eq!(cli["ok"], true);
+    assert_eq!(cli["strategies"].as_array().unwrap().len(), 3);
+
+    let _ = child.kill();
+    let _ = child.wait();
+}

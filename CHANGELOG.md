@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.14.0 — 2026-12-30
+
+- **Core Strategies page** (`/core`, API `/api/core`, CLI `investor-mcp core [--json]
+  [--open]`, nav tab **Core Strategies**): three systematic institutional-style ETF
+  research models computed from 5-year public daily bars, each with current target
+  allocation, factor/allocation detail, SPY benchmark metrics (CAGR, total return,
+  volatility, Sharpe, max drawdown), rebalances/turnover, methodology and explicit
+  data-gap reporting:
+  - **Multi-Factor Rotation**: 11 broad/sector ETFs; momentum (6m 35%, 3m 25%),
+    trend-above-100d (20%) and low-volatility (20%) ranks; top 3 inverse-vol weighted
+    (cap 50%), monthly 21-day rebalance, cash fallback when nothing passes.
+  - **Risk Parity + Dual Momentum**: SPY/IWM/TLT/GLD/XLU; absolute momentum + 100d
+    trend filter, top 3 relative-momentum assets inverse-vol weighted (cap 50%), cash
+    fallback.
+  - **Income & Hedge Overlay**: SCHD/JEPI/JEPQ/QYLD/XLP/XLV/XLU ranked by low-vol,
+    momentum, shallow drawdown and trend minus Dividend Bank ROC-risk penalty; top 2
+    income sleeve plus TLT/GLD/cash hedge sleeve with risk-on/risk-off regime shifts.
+  - Each model backtests with 21-day rebalance, 5 bps turnover cost, no look-ahead;
+    clear disclaimer that these are transparent retail-accessible models in the style
+    of institutional factor/risk-parity/income approaches, not JPMorgan products or
+    forecasts, and no orders are placed.
+- Added `dividends::roc_risk_for` helper for the income model; added JEPI/JEPQ/QYLD/
+  SCHD to the fake history fixture for deterministic tests; added nav link, loading
+  overlay message, CLI text/JSON/static-HTML output, and docs.
+- Tests: 145 unit + 47 integration = 192 pass (new core math/ranking/HTML unit tests
+  and `/core` page + `/api/core` + CLI integration coverage).
+
 ## 0.13.3 — 2026-12-30
 
 - **Fix Trade this play landing confusion:** clicking a strategy card's

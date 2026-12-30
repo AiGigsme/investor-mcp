@@ -45,6 +45,7 @@ USAGE:
                        [--max-price N]                        [--top 3] [--no-ai] [--json]
                                              Find swing trades that fit a $ move and tested well
     investor-mcp knowledge [--json] [--open] The sourced knowledge map behind check and ideas
+    investor-mcp core [--json] [--open]       Three systematic ETF models: factor rotation, risk parity, income overlay
     investor-mcp summary [--json] [--open]   Strategy summary: shadow performance of every strategy/play
     investor-mcp dashboard [--port 8787] [--open] [--refresh]
                                              Local app on 127.0.0.1: 7 Plays, Daily Mover, Ride & Sell, Smalls,
@@ -78,6 +79,7 @@ EXAMPLES:
     investor-mcp ride-sell --open
     investor-mcp smalls --open
     investor-mcp mind-move --open
+    investor-mcp core --open
     investor-mcp summary --open
     investor-mcp dashboard --open
     investor-mcp models set-key perplexity        # paste key at hidden prompt (never printed)
@@ -143,6 +145,7 @@ pub fn run_with_args(args: &[String]) -> i32 {
         "ride-sell" | "ridesell" | "ride" => cmd_strategy_cli(&args[1..], "ride_sell"),
         "smalls" | "small" => cmd_strategy_cli(&args[1..], "smalls"),
         "mind-move" | "mindmove" | "mind" => cmd_strategy_cli(&args[1..], "mind_move"),
+        "core" | "core-strategies" => cmd_core(&args[1..]),
         "check" | "trade-check" => cmd_check(&args[1..]),
         "ideas" | "trade-ideas" => cmd_ideas(&args[1..]),
         "knowledge" => cmd_knowledge(&args[1..]),
@@ -903,6 +906,86 @@ fn cmd_knowledge(rest: &[String]) -> i32 {
                 eprintln!("error: {e}");
                 return 1;
             }
+        }
+    }
+    0
+}
+
+fn cmd_core(rest: &[String]) -> i32 {
+    let mut as_json = false;
+    let mut open = false;
+    for a in rest {
+        match a.as_str() {
+            "--json" => as_json = true,
+            "--open" => open = true,
+            other => {
+                eprintln!("unknown core option '{other}'; supported: --json, --open");
+                return 2;
+            }
+        }
+    }
+    let cfg = Config::from_env();
+    let http = HttpClient::new(cfg.http_timeout_secs);
+    let v = crate::core::build(&cfg, &http, now_unix());
+    let path = crate::performance::strategies_dir(&cfg)
+        .join(crate::core::CORE_STRATEGIES_ID)
+        .join("latest.html");
+    let html = crate::core_html::render(&v, false, None);
+    let _ = crate::util::write_private_atomic(&path, html.as_bytes());
+    if as_json {
+        println!("{}", pretty_json(&v));
+    } else {
+        println!();
+        println!(
+            "CORE STRATEGIES · systematic ETF models · as of {}",
+            v["as_of_date"].as_str().unwrap_or("")
+        );
+        println!("  {}", v["note"].as_str().unwrap_or(""));
+        for st in v["strategies"].as_array().into_iter().flatten() {
+            let m = &st["metrics"];
+            let b = &st["benchmark"];
+            println!();
+            println!(
+                "── {} ──────────────────────────────",
+                st["name"].as_str().unwrap_or("")
+            );
+            println!("   {}", st["description"].as_str().unwrap_or(""));
+            println!(
+                "   CAGR {:+.2}% (SPY {:+.2}%) · vol {:.2}% · Sharpe {:.2} · max DD {:+.2}%",
+                m["cagr_pct"].as_f64().unwrap_or(0.0),
+                b["cagr_pct"].as_f64().unwrap_or(0.0),
+                m["volatility_pct"].as_f64().unwrap_or(0.0),
+                m["sharpe"].as_f64().unwrap_or(0.0),
+                m["max_drawdown_pct"].as_f64().unwrap_or(0.0)
+            );
+            println!(
+                "   Regime: {}",
+                st["regime"]["label"].as_str().unwrap_or("")
+            );
+            println!("   Allocation:");
+            for a in st["allocation"].as_array().into_iter().flatten() {
+                println!(
+                    "     {:<6} {:>5.1}%  {}",
+                    a["symbol"].as_str().unwrap_or(""),
+                    a["weight_pct"].as_f64().unwrap_or(0.0),
+                    a["name"].as_str().unwrap_or("")
+                );
+            }
+        }
+        if !v["errors"].as_array().map(|a| a.is_empty()).unwrap_or(true) {
+            println!();
+            println!("Data gaps:");
+            for e in v["errors"].as_array().into_iter().flatten() {
+                println!("  - {}", e.as_str().unwrap_or(""));
+            }
+        }
+        println!();
+        println!("Saved HTML: {}", path.display());
+    }
+    if open {
+        let url = format!("file://{}", path.display());
+        if dashboard::open_url(&url) && !as_json {
+            println!("Opened in your browser: {}", path.display());
         }
     }
     0

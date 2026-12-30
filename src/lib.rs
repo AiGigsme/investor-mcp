@@ -10,6 +10,8 @@ pub mod analysis;
 pub mod backtest;
 pub mod cli;
 pub mod config;
+pub mod core;
+pub mod core_html;
 pub mod daily_mover;
 pub mod dashboard;
 pub mod dividend_html;
