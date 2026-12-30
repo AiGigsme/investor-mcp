@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.13.3 — 2026-12-30
+
+- **Fix Trade this play landing confusion:** clicking a strategy card's
+  **Trade this play →** link on `/robinhood?trade=1...` now pins a prominent
+  **prefilled order ticket panel at the top of the Robinhood page** (under the
+  connection bar, before accounts/positions/coverage), instead of leaving the user
+  at the top of the long control room with the prefilled ticket buried lower. The
+  top panel includes the connected prefilled fields, card risk banner (green/amber/
+  red matching the button), source play, plan levels and the existing Preview →
+  Place approval flow. The lower manual-order box becomes a “prefilled ticket is
+  pinned at the top” jump link so there is only one ticket/form on the page.
+- Prefill URL now carries the card risk tone and the prefill note repeats the
+  card warning/caution; scrolling is instant to the pinned panel. Query is still
+  cleared after a successful placement.
+- **GUI-friendly Robinhood preview:** order preview responses are now rendered as a
+  readable card instead of raw JSON — order summary tiles (symbol, side, type,
+  quantity, limit, time in force, ref/account), quote line (last/bid/ask/prev close),
+  exact `market_data_disclosure` text, distance from bid/ask with marketable/resting
+  explanation, broker alerts humanized (e.g. **EQUITY_NOT_ENOUGH_BP — not enough
+  buying power; estimated deposit $762.96**) with alert details collapsible,
+  Robinhood approval requirement explained (account setting → approve/decline in the
+  Robinhood app), and the raw broker preview moved into a collapsed **Raw Robinhood
+  preview response** section. Broker alerts are repeated in the final Place
+  confirmation dialog so a flagged order cannot be submitted without seeing it.
+  Preview parser now supports `quote_data` as well as `quote` for breakout quote locks.
+- Tests updated (187 total pass) including prefill panel/manual ticket helper,
+  risk query, preview card/alert parsing and raw-response collapse assertions.
+
 ## 0.13.2 — 2026-12-30
 
 - **Trade this play button color coding:** the prefill button now reflects the card's
