@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.14.1 — 2026-12-30
+
+- **Core Strategies info icons:** every model card on `/core` now has an **ⓘ**
+  button that opens a readable guide modal with four sections: **What it is**,
+  **How it works**, **How to use it**, and **Risks & limitations** (plus benchmark,
+  rebalance, current regime and “no orders placed”). Content is supplied per model
+  from the API (`info` object) and works on static saved HTML too; close with
+  ✕ Close, Escape, or backdrop click. Research/education text only.
+
 ## 0.14.0 — 2026-12-30
 
 - **Core Strategies page** (`/core`, API `/api/core`, CLI `investor-mcp core [--json]

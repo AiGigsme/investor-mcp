@@ -39,7 +39,19 @@ const CORE_CSS: &str = r#"
 .core-regime-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}
 .core-note{font-size:11px;color:var(--muted);line-height:1.5;margin-top:7px}
 .core-disclaimer{margin-top:14px;border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:rgba(7,11,20,.4);font-size:11px;color:var(--muted);line-height:1.55}
-@media print{.core-card,.core-disclaimer{border-color:#bbb;background:#fff;color:#111}.core-table th,.core-table td{color:#111}}
+.core-info-btn{display:inline-flex;align-items:center;justify-content:center;width:23px;height:23px;border-radius:50%;padding:0;margin-left:6px;border:1px solid rgba(96,165,250,.55);background:rgba(96,165,250,.12);color:#dbeafe;font-size:12px;font-weight:850;line-height:1;vertical-align:middle}
+.core-info-btn:hover{background:rgba(96,165,250,.26);border-color:rgba(96,165,250,.85)}
+.core-info-card{max-width:780px}
+.core-info-head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px}
+.core-info-content h2{margin:0 0 4px;font-size:21px;letter-spacing:-.01em}
+.core-info-content .core-info-meta{font-size:11px;color:var(--muted);margin-bottom:10px;line-height:1.5}
+.core-info-sec{border-top:1px solid var(--line);padding-top:9px;margin-top:9px}
+.core-info-sec h4{margin:0 0 4px;font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:#bfdbfe}
+.core-info-sec p{margin:0 0 5px;font-size:12px;line-height:1.55;color:#d8e4f5}
+.core-info-sec ul{margin:3px 0 0;padding-left:18px;font-size:12px;line-height:1.55;color:#d8e4f5}
+.core-info-sec li{margin-bottom:4px}
+.core-info-sec.risk h4{color:var(--amber)}
+@media print{.core-info-btn{display:none}.core-card,.core-disclaimer{border-color:#bbb;background:#fff;color:#111}.core-table th,.core-table td{color:#111}}
 "#;
 
 fn esc(s: &str) -> String {
@@ -295,7 +307,11 @@ fn render_strategy(st: &Value) -> String {
     h.push_str(&esc(s(st, "name")));
     h.push_str("</h2><span class=\"core-badge\">");
     h.push_str(&esc(s(st, "badge")));
-    h.push_str("</span></div><span class=\"core-badge ");
+    h.push_str("</span><button type=\"button\" class=\"core-info-btn\" onclick=\"openCoreInfo('");
+    h.push_str(&esc(id));
+    h.push_str("')\" title=\"What is this? How it works / how to use it\" aria-label=\"About ");
+    h.push_str(&esc(s(st, "name")));
+    h.push_str("\">ⓘ</button></div><span class=\"core-badge ");
     h.push_str(regime_cls);
     h.push_str("\">");
     h.push_str(&esc(s(&st["regime"], "label")));
@@ -328,6 +344,89 @@ fn render_strategy(st: &Value) -> String {
     h.push_str(&esc(s(st, "methodology")));
     h.push_str("</p><p class=\"muted\">Public daily bars from Robinhood; no look-ahead (signals use closes through the rebalance day, returns start next day close). Survivorship/ETF-proxy bias, dividends not reinvested in price backtest, no taxes or slippage beyond the modeled 5 bps turnover cost. This is a research model, not investment advice and not a JPMorgan product or forecast.</p></div></details>");
     h.push_str("</section>");
+    h
+}
+
+fn info_items(info: &Value, key: &str, fallback: &str) -> Vec<String> {
+    let mut out: Vec<String> = info[key]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                .collect()
+        })
+        .unwrap_or_default();
+    if out.is_empty() && !fallback.trim().is_empty() {
+        out.push(fallback.to_string());
+    }
+    out
+}
+
+fn info_list(items: &[String]) -> String {
+    if items.is_empty() {
+        return String::new();
+    }
+    let mut h = String::from("<ul>");
+    for it in items {
+        h.push_str(&format!("<li>{}</li>", esc(it)));
+    }
+    h.push_str("</ul>");
+    h
+}
+
+fn render_info_modal(data: &Value) -> String {
+    let mut h = String::from("<div class=\"modal\" id=\"core-info-modal\" hidden role=\"dialog\" aria-modal=\"true\" aria-label=\"Core strategy information\"><div class=\"modal-card core-info-card\"><div class=\"core-info-head\"><span class=\"core-badge\">ⓘ Strategy guide · what it is · how it works · how to use it</span><button type=\"button\" class=\"core-info-close\" onclick=\"closeCoreInfo()\">✕ Close</button></div>");
+    for st in data["strategies"].as_array().into_iter().flatten() {
+        let id = s(st, "id");
+        let info = &st["info"];
+        let what = s(info, "what");
+        let what = if what.is_empty() {
+            s(st, "description")
+        } else {
+            what
+        };
+        let how = info_items(info, "how", s(st, "methodology"));
+        let mut use_items = info_items(info, "use", "");
+        if use_items.is_empty() {
+            use_items.push("Use this as research only: review current allocation and risk metrics, then decide with your own plan and risk tolerance. Nothing is auto-traded.".into());
+        }
+        let mut risks = info_items(info, "risks", "");
+        if risks.is_empty() {
+            risks.push("Backtested model with ETF proxies; not a forecast, not JPMorgan proprietary, no taxes/fund fees/dividends modeled.".into());
+        }
+        h.push_str(&format!(
+            "<div class=\"core-info-content\" data-core-info=\"{}\" hidden>",
+            esc(id)
+        ));
+        h.push_str(&format!(
+            "<h2>ⓘ {} <span class=\"core-badge\">{}</span></h2>",
+            esc(s(st, "name")),
+            esc(s(st, "badge"))
+        ));
+        h.push_str(&format!(
+            "<div class=\"core-info-meta\">Benchmark: SPY · Rebalance: {} · Current regime: {} · No orders placed</div>",
+            esc(s(st, "rebalance")),
+            esc(s(&st["regime"], "label"))
+        ));
+        h.push_str(&format!(
+            "<div class=\"core-info-sec\"><h4>What it is</h4><p>{}</p></div>",
+            esc(what)
+        ));
+        h.push_str(&format!(
+            "<div class=\"core-info-sec\"><h4>How it works</h4>{}</div>",
+            info_list(&how)
+        ));
+        h.push_str(&format!(
+            "<div class=\"core-info-sec\"><h4>How to use it</h4>{}</div>",
+            info_list(&use_items)
+        ));
+        h.push_str(&format!(
+            "<div class=\"core-info-sec risk\"><h4>Risks &amp; limitations</h4>{}</div>",
+            info_list(&risks)
+        ));
+        h.push_str("</div>");
+    }
+    h.push_str("</div></div>");
     h
 }
 
@@ -413,12 +512,30 @@ pub fn render(data: &Value, dashboard: bool, links: Option<&HashMap<String, Stri
     html.push_str("<div class=\"core-disclaimer\"><b>Research, not advice.</b> These models use liquid ETF proxies, monthly rebalancing, long-only weights and simplified daily-close backtests. They do not include taxes, fund fees (expense ratios), bid/ask spreads beyond the 5 bps turnover assumption, or dividends reinvested in the price series. Backtests are hypothetical and not achievable returns. ETF proxies can differ from the strategy they represent; covered-call/ROC ETFs can erode NAV. No orders are placed from this page — equity orders go only through the approval-gated AI Stock Manager / Robinhood ticket on <a href=\"/robinhood\">/robinhood</a>.</div>");
     html.push_str("<footer class=\"foot\"><div><b>Method summary:</b> monthly signals from 63/126-day momentum, 100-day trend and 63-day realized volatility; inverse-vol weights capped at 50%; 21-trading-day rebalance; 5 bps turnover cost. See each model’s Method details.</div></footer>");
     html.push_str("</div>");
+    html.push_str(&render_info_modal(data));
     if dashboard {
         html.push_str("<script>");
         html.push_str(BUSY_JS);
         html.push_str("</script>");
     }
-    html.push_str("</body></html>");
+    html.push_str(r#"<script>
+(function(){
+  window.openCoreInfo=function(id){
+    var m=document.getElementById('core-info-modal'); if(!m) return;
+    var panels=m.querySelectorAll('[data-core-info]');
+    for(var i=0;i<panels.length;i++){ panels[i].hidden = panels[i].getAttribute('data-core-info')!==id; }
+    m.hidden=false; document.body.style.overflow='hidden';
+  };
+  window.closeCoreInfo=function(){
+    var m=document.getElementById('core-info-modal'); if(!m) return;
+    m.hidden=true; document.body.style.overflow='';
+  };
+  document.addEventListener('keydown',function(e){ if(e.key==='Escape') window.closeCoreInfo(); });
+  var m=document.getElementById('core-info-modal');
+  if(m){ m.addEventListener('click',function(e){ if(e.target===m) window.closeCoreInfo(); }); }
+})();
+</script>
+</body></html>"#);
     html
 }
 
@@ -443,6 +560,7 @@ mod tests {
                 "regime": {"label": "3 selected", "note": "Current picks: SPY", "risk_on": true},
                 "universe": [{"symbol":"SPY","name":"S&P 500 ETF","class":"US large cap","mom3_pct":1.0,"mom6_pct":5.0,"trend_pct":2.0,"vol_pct":10.0,"score_100":80.0,"eligible":true,"selected":true,"weight_pct":60.0}],
                 "allocation": [{"symbol":"SPY","name":"S&P 500 ETF","weight_pct":60.0},{"symbol":"CASH","name":"Cash / T-bill reserve","weight_pct":40.0}],
+                "info": {"what":"what text","how":["how one","how two"],"use":["use one"],"risks":["risk one"]},
                 "metrics": {"cagr_pct": 8.0,"total_return_pct": 20.0,"volatility_pct": 11.0,"sharpe": 0.7,"max_drawdown_pct": -9.0,"start_date":"2023-01-01","end_date":"2026-12-30","trading_days":1000,"rebalances":30,"avg_turnover_pct":25.0},
                 "benchmark": {"cagr_pct": 10.0,"total_return_pct": 25.0,"volatility_pct": 15.0,"sharpe": 0.6,"max_drawdown_pct": -12.0}
             }],
@@ -456,5 +574,13 @@ mod tests {
         assert!(html.contains("Research, not advice."));
         assert!(html.contains("no orders") || html.contains("No orders"));
         assert!(html.contains("id=\"busy-overlay\""));
+        assert!(html.contains("class=\"core-info-btn\" onclick=\"openCoreInfo('multi_factor')\""));
+        assert!(html.contains("id=\"core-info-modal\""));
+        assert!(html.contains("what text"));
+        assert!(html.contains("How it works"));
+        assert!(html.contains("How to use it"));
+        assert!(html.contains("Risks &amp; limitations"));
+        assert!(html.contains("openCoreInfo"));
+        assert!(html.contains("closeCoreInfo"));
     }
 }

@@ -872,6 +872,71 @@ fn allocation_json(aligned: &Aligned, weights: &[f64], names: &HashMap<String, S
     Value::Array(rows)
 }
 
+fn factor_info() -> Value {
+    json!({
+        "what": "A systematic factor-rotation sleeve that ranks a broad set of US equity and sector ETFs on momentum, trend and low volatility, then holds the strongest three.",
+        "how": [
+            "Scores 11 ETFs (SPY, QQQ, IWM and eight sector ETFs) on 35% six-month momentum, 25% three-month momentum, 20% trend above the 100-day average and 20% low-volatility rank.",
+            "Only assets with positive six-month return and price above the 100-day average are eligible; the top three are held with inverse-volatility weights (single asset capped at 50%).",
+            "If nothing qualifies, the model moves to cash. Signals refresh every 21 trading days; backtest assumes 5 bps cost per unit turnover."
+        ],
+        "use": [
+            "Use it as a core equity / factor sleeve idea: read the current top 3, weights and factor table, compare its volatility and drawdown with SPY, then decide whether it fits your risk budget.",
+            "It is a monthly model, not a daily trade signal. Rebalance periodically or when weights drift materially; review after large sector rotations.",
+            "No orders are placed automatically. If you choose to act, transfer the target weights to your own brokerage workflow (the Robinhood manual ticket is approval-gated). Consider taxes and fund fees before trading."
+        ],
+        "risks": [
+            "Concentrated in only three ETFs and can cluster in one sector; momentum can whipsaw at turning points.",
+            "This is a simplified ETF-proxy backtest without fund fees, taxes, extra slippage or dividends reinvested; recent performance can lag SPY for long stretches.",
+            "Not a JPMorgan product and not a forecast — past backtest results do not predict future returns."
+        ]
+    })
+}
+
+fn risk_parity_info() -> Value {
+    json!({
+        "what": "A defensive multi-asset allocation model that balances risk across equities, long Treasuries, gold and utilities, while a dual-momentum filter steps aside to cash when trends are weak.",
+        "how": [
+            "Starts with five liquid ETFs: SPY (large-cap equity), IWM (small-cap equity), TLT (long Treasuries), GLD (gold) and XLU (defensive utilities).",
+            "Each month, an asset must have positive six-month return and trade above its 100-day average to qualify; the top three by six-month momentum are kept.",
+            "Qualifying assets are weighted by inverse 63-day volatility (single asset capped at 50%). If fewer than three pass — or none — the remainder or all of the portfolio is cash.",
+            "Monthly rebalance (21 trading days), 5 bps modeled turnover cost; SPY buy-and-hold is the comparison benchmark."
+        ],
+        "use": [
+            "Use it as an allocation anchor or defensive core idea: the target weights show how much risk the model currently wants in equities, bonds, gold and cash.",
+            "When the regime card says Risk-off / 100% cash, that is the trend filter doing its job — not a prediction that markets must fall. Review monthly and stay patient through whipsaws.",
+            "No auto-trading. If implementing manually, keep position sizes aligned with your overall portfolio and leave room for taxes/fund fees; do not treat cash as a permanent market-timing signal."
+        ],
+        "risks": [
+            "Long Treasuries (TLT) can fall sharply when rates rise; gold can be volatile and may not hedge every drawdown; trend filters lag at turning points.",
+            "Cash periods create cash drag in strong rallies; inverse-vol weights are unstable when volatility spikes.",
+            "Backtest uses ETF proxies, monthly closes and simplified costs; not JPMorgan proprietary risk parity and not a forecast."
+        ]
+    })
+}
+
+fn income_overlay_info() -> Value {
+    json!({
+        "what": "A defensive income and hedge sleeve model: it selects a small set of dividend / covered-call / defensive ETFs penalized for return-of-capital risk, then adds long Treasuries, gold and cash as a hedge bucket.",
+        "how": [
+            "Ranks SCHD, JEPI, JEPQ, QYLD, XLP, XLV and XLU using low-volatility rank (35%), six-month momentum (30%), shallow one-year drawdown (20%) and trend (15%), then subtracts a penalty for higher Dividend Bank ROC-risk tendency.",
+            "Holds the top two income candidates with inverse-volatility weights inside the income sleeve.",
+            "Risk-on regime: 65% income sleeve, 15% TLT, 10% GLD, 10% cash. Risk-off regime (SPY below 100-day trend or negative 3-month momentum): 40% income, 35% TLT, 20% GLD, 5% cash.",
+            "Monthly rebalance; 5 bps modeled turnover cost. The model does not buy, sell or price options — covered-call exposure comes only through the ETF proxies."
+        ],
+        "use": [
+            "Use it as a framework for an income sleeve plus hedges, not as guaranteed income: check the ROC-risk tags and current allocation, then decide whether the yield/defensiveness trade-off fits your needs.",
+            "Income distributions vary and can be cut; ROC risk tags matter for taxable accounts because return of capital lowers cost basis. Confirm official 19a / 1099-DIV figures.",
+            "No orders are placed automatically. If you act manually, use limit orders and approval controls, and revisit the allocation when the regime flips."
+        ],
+        "risks": [
+            "Covered-call / high-payout ETFs can erode NAV, cap upside and change distributions; defensive sectors can lag in growth rallies.",
+            "Long Treasuries and gold are volatile hedges; cash drag reduces total return; ETF fees and taxes are not in the backtest.",
+            "This is a simplified research model, not JPMorgan's JEPI/JEPQ or any proprietary strategy, and not investment or tax advice."
+        ]
+    })
+}
+
 fn strategy_factor(aligned: &Aligned) -> Result<Value, String> {
     let (strat, bench) = run_backtest(aligned, &|a, i| factor_weights(a, i))?;
     let last = aligned.dates.len() - 1;
@@ -909,6 +974,7 @@ fn strategy_factor(aligned: &Aligned) -> Result<Value, String> {
         "description": "Rotates among 11 broad and sector ETFs using momentum (6m + 3m), trend above the 100-day average, and low-volatility rank; holds the top 3 passing assets inverse-volatility weighted, otherwise cash.",
         "methodology": "Composite score = 35% 6-month momentum + 25% 3-month momentum + 20% trend above 100-day SMA + 20% low-volatility rank. Eligibility requires positive 6-month return and price above the 100-day average. Top 3 equalized by inverse 63-day volatility (single asset capped at 50%); rebalanced every 21 trading days; 5 bps cost per unit turnover.",
         "rebalance": "Monthly (21 trading days)",
+        "info": factor_info(),
         "universe": universe,
         "allocation": allocation,
         "selected": selected,
@@ -956,6 +1022,7 @@ fn strategy_risk_parity(aligned: &Aligned) -> Result<Value, String> {
         "description": "Balances US large/small equity, long Treasuries, gold and defensives by inverse volatility, but only holds assets with positive absolute and relative momentum (above 100-day trend and positive 6m return). Falls back to cash when the trend filter fails.",
         "methodology": "Universe: SPY, IWM, TLT, GLD, XLU. Absolute filter: price > 100-day SMA and positive 6-month return. Relative filter: keep top 3 by 6-month momentum. Weight the survivors by inverse 63-day volatility (single asset capped at 50%); otherwise cash. Rebalanced every 21 trading days; 5 bps cost per unit turnover.",
         "rebalance": "Monthly (21 trading days)",
+        "info": risk_parity_info(),
         "universe": universe,
         "allocation": allocation,
         "selected": selected,
@@ -1006,6 +1073,7 @@ fn strategy_income_overlay(aligned: &Aligned) -> Result<Value, String> {
         "description": "A defensive income sleeve of dividend / covered-call / defensive ETFs (penalized for ROC risk) plus a TLT + gold + cash hedge sleeve that grows when the S&P 500 is below its 100-day trend or losing 3-month momentum.",
         "methodology": "Income candidates: SCHD, JEPI, JEPQ, QYLD, XLP, XLV, XLU. Score = low-vol rank 35% + 6m momentum 30% + shallow 1y drawdown 20% + trend 15% minus a ROC-risk tendency penalty. Hold top 2 inverse-vol within the income sleeve. Risk-on: 65% income, 15% TLT, 10% GLD, 10% cash. Risk-off: 40% income, 35% TLT, 20% GLD, 5% cash. Monthly rebalance; 5 bps turnover cost.",
         "rebalance": "Monthly (21 trading days)",
+        "info": income_overlay_info(),
         "universe": universe,
         "allocation": allocation,
         "selected": selected,
