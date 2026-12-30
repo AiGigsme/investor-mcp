@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.13.0 — 2026-12-30
+
+- **“Trade this play →” button on every dashboard strategy card**: the 7 Plays,
+  Daily Mover, Ride & Sell, Smalls and Mind Move cards now link to
+  `/robinhood?trade=1&...` with the play's symbol, side, limit price, suggested
+  whole-share quantity, stop and targets prefilled into the manual equity ticket.
+  Nothing is sent from the card: the ticket still requires **Preview order** and
+  **Place order — I approve** (and Robinhood human approval when enabled).
+- **Safe breakout prefill**: for `STOP_BREAKOUT` plays the ticket pre-fills the
+  entry-zone cap, shows the trigger and zone warning, and keeps the Place button
+  locked after preview if the live quote is below the trigger or above the zone
+  (no chasing). Non-breakout prefills also display the plan's stop/T1/T2/exit-by
+  and note that manual ticket orders are not auto-managed.
+- The Robinhood page reads the prefill parameters only after the signed-in view
+  renders, scrolls to the ticket once, and clears the query string after a
+  successful placement so a reload cannot re-prefill the same order. Static saved
+  HTML pages stay offline and do not show the trade button.
+- Test: new unit `trade_button_prefills_robinhood_ticket_for_dashboard_only`
+  (141 unit + 46 integration = 187 passing).
+
 ## 0.12.1 — 2026-12-30
 
 - **UI clarity:** the **Require my approval** switch is now green when ON (safe default)

@@ -2,7 +2,7 @@
 //! CDN dependencies; works as a saved file or behind the local dashboard).
 
 use crate::playbook::{price_str, session_status_label, Slot};
-use crate::util::truncate_chars;
+use crate::util::{truncate_chars, urlencode};
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -127,6 +127,10 @@ summary:hover{color:#fff}
 .tag{display:inline-block;font-size:9px;font-weight:800;letter-spacing:.05em;border-radius:6px;padding:2px 5px;margin:0 3px 3px 0;border:1px solid var(--line);color:#bcd0ee;background:rgba(148,163,184,.08)}
 .tag.pos{color:var(--green);border-color:rgba(52,211,153,.35)}
 .tag.neg{color:var(--red);border-color:rgba(251,113,133,.35)}
+.trade-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0 2px}
+.trade-btn{display:inline-flex;align-items:center;gap:5px;padding:6px 11px;border-radius:999px;border:1px solid rgba(52,211,153,.55);background:rgba(52,211,153,.14);color:#d1fae5;font-size:11px;font-weight:850;text-decoration:none;letter-spacing:.02em;white-space:nowrap}
+.trade-btn:hover{background:rgba(52,211,153,.24);border-color:rgba(52,211,153,.8)}
+.trade-note{font-size:10.5px;color:var(--muted);line-height:1.35}
 .hint{border:1px dashed var(--line);border-radius:10px;padding:7px 8px;background:rgba(7,11,20,.45);margin-top:8px;font-size:10.5px;color:var(--muted);display:flex;gap:8px;align-items:flex-start;justify-content:space-between}
 .hint code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:10px;color:#b9cbe6;word-break:break-all;line-height:1.4}
 .copy{flex-shrink:0;padding:4px 8px;font-size:10px;border-radius:8px}
@@ -276,7 +280,7 @@ summary:hover{color:#fff}
 .mind li{margin-bottom:2px}
 .mind .muted{color:var(--muted)}
 @media print{.ai-panel{border-color:#bbb;background:#fff}.ai-model{background:#fff;border-color:#bbb;color:#111}.ai-row p,.ai-model p{color:#222}}
-@media print{body{background:#fff;color:#111}.wrap{max-width:none;padding:0}.hero,.col,.play,.banner,.action,.lvl,.live{border-color:#bbb;background:#fff;color:#111;box-shadow:none}.lede,.thesis,.dbody,.facts,.chip,.colhead p,.lvl small,.lvl span,.facts span,.hint,.checks{color:#333}.gradeletter{color:#000}.hero-actions,.checks,.copy,.hint button{display:none}h1 span,.regime b{color:#111;-webkit-text-fill-color:#111}details{color:#111}.board{grid-template-columns:1fr}.timeline{grid-template-columns:1fr 1fr 1fr}}
+@media print{body{background:#fff;color:#111}.wrap{max-width:none;padding:0}.hero,.col,.play,.banner,.action,.lvl,.live{border-color:#bbb;background:#fff;color:#111;box-shadow:none}.lede,.thesis,.dbody,.facts,.chip,.colhead p,.lvl small,.lvl span,.facts span,.hint,.checks{color:#333}.gradeletter{color:#000}.hero-actions,.checks,.copy,.hint button,.trade-row{display:none}h1 span,.regime b{color:#111;-webkit-text-fill-color:#111}details{color:#111}.board{grid-template-columns:1fr}.timeline{grid-template-columns:1fr 1fr 1fr}}
 #busy-overlay{position:fixed;inset:0;z-index:90;background:rgba(4,8,16,.72);backdrop-filter:blur(3px);display:flex;align-items:center;justify-content:center;padding:20px}
 #busy-overlay[hidden]{display:none}
 .busy-card{border:1px solid rgba(148,163,184,.35);border-radius:18px;background:linear-gradient(180deg,#13223c,#0a1220);box-shadow:0 24px 70px rgba(0,0,0,.55);padding:20px 24px;min-width:min(360px,90vw);max-width:440px;text-align:center}
@@ -574,11 +578,33 @@ fn render_mind_block(play: &Value) -> String {
     h
 }
 
+fn plain_num(x: f64) -> String {
+    if !x.is_finite() || x <= 0.0 {
+        return String::new();
+    }
+    let s = format!("{x:.4}");
+    s.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
+fn source_label(key: &str) -> &'static str {
+    match key {
+        "seven_plays" => "7 Plays",
+        "daily_mover" => "Daily Mover",
+        "ride_sell" => "Ride & Sell",
+        "smalls" => "Smalls",
+        "mind_move" => "Mind Move",
+        "orchestrator" => "Trade Intelligence",
+        _ => "Strategy",
+    }
+}
+
 fn render_card(
     play: &Value,
     live: Option<&Value>,
     research_for: Option<&Vec<Value>>,
     consensus: Option<&Value>,
+    source: &str,
+    dashboard: bool,
 ) -> String {
     let id = s(play, &["id"]);
     let rank = play["rank"].as_u64().unwrap_or(0);
@@ -648,6 +674,36 @@ fn render_card(
         _ => format!("reference {}", pprice(reference)),
     };
 
+    let prefill_limit = if entry_type == "STOP_BREAKOUT" {
+        if entry_high > 0.0 {
+            entry_high
+        } else {
+            reference
+        }
+    } else if reference > 0.0 {
+        reference
+    } else {
+        (entry_low + entry_high) / 2.0
+    };
+    let prefill_qty = if shares >= 1.0 { shares.round() } else { 1.0 };
+    let trade_href = format!(
+        "/robinhood?trade=1&source={}&source_label={}&play_id={}&symbol={}&side=buy&type=limit&qty={}&limit={}&entry_type={}&entry_low={}&entry_high={}&trigger={}&stop={}&target_1={}&target_2={}&exit_by={}",
+        urlencode(source),
+        urlencode(source_label(source)),
+        urlencode(id),
+        urlencode(symbol),
+        plain_num(prefill_qty),
+        plain_num(prefill_limit),
+        urlencode(entry_type),
+        plain_num(entry_low),
+        plain_num(entry_high),
+        trigger.map(plain_num).unwrap_or_default(),
+        plain_num(stop),
+        plain_num(t1),
+        plain_num(t2),
+        urlencode(exit_by),
+    );
+
     let mut h = String::new();
     h.push_str(&format!(
         "<article class=\"play grade-{gl}\" data-play=\"{id}\">",
@@ -697,6 +753,22 @@ fn render_card(
         None => h.push_str("<span class=\"lp\">live price n/a</span>"),
     }
     h.push_str("</div>");
+
+    if dashboard {
+        let note = if entry_type == "STOP_BREAKOUT" {
+            format!(
+                "Prefills the Robinhood ticket · breakout: Place stays locked until the preview quote is at/above the {} trigger inside the zone.",
+                pprice(trigger.unwrap_or(entry_low))
+            )
+        } else {
+            "Prefills the Robinhood ticket — preview, then approve. Nothing is placed from this card.".to_string()
+        };
+        h.push_str(&format!(
+            "<div class=\"trade-row\"><a class=\"trade-btn\" href=\"{}\" title=\"Prefill the manual Robinhood order ticket for this play\">Trade this play →</a><span class=\"trade-note\">{}</span></div>",
+            esc(&trade_href),
+            esc(&note)
+        ));
+    }
 
     // Action now
     h.push_str(&format!(
@@ -1516,7 +1588,14 @@ pub fn render_strategy_page(
             let live = live_rows.get(pid).copied();
             let rp = research_per.get(pid);
             let cons = research_consensus.get(pid);
-            html.push_str(&render_card(play, live, rp, cons));
+            html.push_str(&render_card(
+                play,
+                live,
+                rp,
+                cons,
+                opts.nav_active,
+                dashboard,
+            ));
         }
         html.push_str("</section>");
     }
@@ -2343,6 +2422,13 @@ pub fn render_robinhood_page(dashboard: bool) -> String {
     html.push_str(r#"<script>
 (function(){
   var __data=null, __overview=null, __trade=null, __timer=null, __rhTradeMsg='', __rhTradeMsgOk=true;
+  var __prefill=(function(){ try{
+    var q=new URLSearchParams(location.search);
+    if(!q.get('symbol')) return null;
+    function num(k){ var v=parseFloat(q.get(k)||''); return isFinite(v)?v:0; }
+    return {symbol:(q.get('symbol')||'').toUpperCase(), side:q.get('side')||'buy', type:q.get('type')||'limit', qty:q.get('qty')||'', limit:q.get('limit')||'', source:q.get('source')||'', sourceLabel:q.get('source_label')||q.get('source')||'strategy', playId:q.get('play_id')||'', entryType:q.get('entry_type')||'', entryLow:num('entry_low'), entryHigh:num('entry_high'), trigger:num('trigger'), stop:num('stop'), target1:num('target_1'), target2:num('target_2'), exitBy:q.get('exit_by')||''};
+  }catch(e){ return null; } })();
+  window.__tradePrefill=__prefill;
   function esc(v){ return String(v==null?'':v).replace(/[&<>"']/g,function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
   function fmtUsd(x,cur){ if(x==null||isNaN(x)) return '—'; try{ return new Intl.NumberFormat('en-US',{style:'currency',currency:cur||'USD',maximumFractionDigits:2,minimumFractionDigits:2}).format(x); }catch(e){ return '$'+Number(x).toFixed(2); } }
   function fmtNum(x,d){ if(x==null||isNaN(x)) return '—'; return Number(x).toLocaleString('en-US',{maximumFractionDigits:(d==null?2:d)}); }
@@ -2381,6 +2467,40 @@ pub fn render_robinhood_page(dashboard: bool) -> String {
   window.__rhPreview=null;
   window.rhTicketType=function(){ var t=document.getElementById('rh-type'); var l=document.getElementById('rh-limit'); if(l){ l.disabled=!!(t&&t.value==='market'); if(l.disabled) l.value=''; } };
   window.rhClearTicket=function(){ ['rh-sym','rh-qty','rh-limit','rh-cancel-id'].forEach(function(id){ var e=document.getElementById(id); if(e) e.value=''; }); var t=document.getElementById('rh-type'); if(t){ t.value='limit'; } window.rhTicketType(); var a=document.getElementById('rh-preview-area'); if(a) a.innerHTML=''; window.__rhPreview=null; };
+  function applyTradePrefill(){
+    var p=__prefill; if(!p) return;
+    var setv=function(id,v){ var e=document.getElementById(id); if(e) e.value=v||''; };
+    setv('rh-sym',p.symbol); setv('rh-side',p.side); setv('rh-type',p.type); setv('rh-qty',p.qty); setv('rh-limit',p.limit);
+    try{ window.rhTicketType(); }catch(e){}
+    var note=document.getElementById('rh-prefill-note');
+    if(note){
+      var msg='<div class="banner" style="margin:0 0 8px"><b>Prefilled from '+esc(p.sourceLabel)+(p.playId?(' · '+esc(p.playId)):'')+' ('+esc(p.symbol)+'):</b> review quantity/limit, click <b>Preview order</b>, then <b>Place order — I approve</b> only if it still fits your plan. This prefill places nothing.';
+      if(p.entryType==='STOP_BREAKOUT') msg+='<div style="margin-top:4px;color:var(--amber)"><b>Breakout play:</b> the Place button stays locked until the preview quote is at/above the '+esc(fmtUsd(p.trigger))+' trigger and inside the '+esc(fmtUsd(p.entryLow))+'–'+esc(fmtUsd(p.entryHigh))+' zone. Do not chase above the zone.</div>';
+      if(p.stop) msg+='<div style="margin-top:4px">Plan levels: stop '+esc(fmtUsd(p.stop))+' · T1 '+esc(fmtUsd(p.target1))+' · T2 '+esc(fmtUsd(p.target2))+(p.exitBy?(' · exit by '+esc(p.exitBy)):'')+'. Manual ticket orders are not automatically managed.</div>';
+      msg+='</div>';
+      note.innerHTML=msg;
+    }
+    if(!window.__prefillScrolled){
+      window.__prefillScrolled=true;
+      setTimeout(function(){ var e=document.getElementById('rh-sym'); if(e && e.scrollIntoView){ try{ e.scrollIntoView({behavior:'smooth',block:'center'}); }catch(_e){ e.scrollIntoView(); } } }, 160);
+    }
+  }
+  window.__applyTradePrefill=applyTradePrefill;
+  function findTradeQuote(j){
+    function walk(o){
+      if(!o||typeof o!=='object') return null;
+      if(o.quote && typeof o.quote==='object'){
+        var v=o.quote.last_trade_price||o.quote.last_non_reg_trade_price||o.quote.price;
+        if(v!=null && v!=='' && isFinite(Number(v))) return Number(v);
+      }
+      for(var k in o){ if(Object.prototype.hasOwnProperty.call(o,k)){ var r=walk(o[k]); if(r!=null) return r; } }
+      return null;
+    }
+    var q=walk(j&&j.preview);
+    if(q==null && j&&j.preview_text){ try{ q=walk(JSON.parse(j.preview_text)); }catch(e){} }
+    if(q==null && j) q=walk(j);
+    return q;
+  }
   window.rhOrderPayload=function(){
     var sym=(document.getElementById('rh-sym')||{}).value||''; sym=sym.trim().toUpperCase();
     var side=(document.getElementById('rh-side')||{}).value||'buy';
@@ -2439,9 +2559,17 @@ pub fn render_robinhood_page(dashboard: bool) -> String {
       j._ticket=ticket;
       window.__rhPreview=j;
       var t=__trade||{}; var can=!!t.can_trade;
-      var html='<div class="rh-proposal pending"><b>Preview only — nothing placed.</b> '+esc((j.order&&j.order.symbol)||o.symbol)+' '+esc((j.order&&j.order.side)||o.side)+' '+esc((j.order&&j.order.type)||o.type)+' '+esc((j.order&&j.order.quantity)||o.quantity)+' @ '+esc((j.order&&j.order.limit_price)||'market')+' · '+esc(j.order&&j.order.time_in_force||'gfd')+' · ref '+esc(j.ref_id||'')+'<pre class="rh-result">'+esc(j.preview_text||'')+'</pre>';
-      if(can){ html+='<div class="key-controls" style="margin-top:8px"><button type="button" class="rh-danger-btn" id="rh-place-btn" onclick="rhPlaceOrder()">Place order — I approve</button><span class="key-hint" style="margin:0">'+(t.require_approval===false?'Approval is OFF — this will submit immediately (Robinhood approval may still hold it).':'Submits to Robinhood where human approval then applies.')+'</span></div>'; }
-      else { html+='<p class="key-hint" style="color:var(--amber)">Placing is disabled: '+esc(((t.reasons||[]).join(' · '))||'not ready')+'</p>'; }
+      var quote=findTradeQuote(j);
+      var p=__prefill; var blocked=false; var breakoutMsg='';
+      if(p && p.entryType==='STOP_BREAKOUT' && p.trigger>0){
+        if(quote==null){ breakoutMsg='<div class="banner amber" style="margin-top:6px"><b>Breakout check:</b> live quote was not returned in this preview — verify the price is at or above '+esc(fmtUsd(p.trigger))+' before placing.</div>'; }
+        else if(quote < p.trigger){ blocked=true; breakoutMsg='<div class="banner red" style="margin-top:6px"><b>Breakout not triggered:</b> preview quote '+esc(fmtUsd(quote))+' is below the '+esc(fmtUsd(p.trigger))+' trigger. Do not place a limit below the trigger — wait for strength.</div>'; }
+        else if(p.entryHigh>0 && quote > p.entryHigh){ blocked=true; breakoutMsg='<div class="banner red" style="margin-top:6px"><b>Above the entry zone:</b> preview quote '+esc(fmtUsd(quote))+' is above '+esc(fmtUsd(p.entryHigh))+'. Do not chase.</div>'; }
+        else { breakoutMsg='<div class="banner green" style="margin-top:6px"><b>Breakout trigger met:</b> preview quote '+esc(fmtUsd(quote))+' is inside the entry zone.</div>'; }
+      }
+      var html='<div class="rh-proposal pending"><b>Preview only — nothing placed.</b> '+esc((j.order&&j.order.symbol)||o.symbol)+' '+esc((j.order&&j.order.side)||o.side)+' '+esc((j.order&&j.order.type)||o.type)+' '+esc((j.order&&j.order.quantity)||o.quantity)+' @ '+esc((j.order&&j.order.limit_price)||'market')+' · '+esc(j.order&&j.order.time_in_force||'gfd')+' · ref '+esc(j.ref_id||'')+(quote!=null?(' · quote '+esc(fmtUsd(quote))):'')+'<pre class="rh-result">'+esc(j.preview_text||'')+'</pre>'+breakoutMsg;
+      if(can && !blocked){ html+='<div class="key-controls" style="margin-top:8px"><button type="button" class="rh-danger-btn" id="rh-place-btn" onclick="rhPlaceOrder()">Place order — I approve</button><span class="key-hint" style="margin:0">'+(t.require_approval===false?'Approval is OFF — this will submit immediately (Robinhood approval may still hold it).':'Submits to Robinhood where human approval then applies.')+'</span></div>'; }
+      else { var why=blocked?'blocked by the breakout/zone check above':(((t.reasons||[]).join(' · '))||'not ready'); html+='<p class="key-hint" style="color:var(--amber)">Placing is disabled: '+esc(why)+'</p>'; }
       html+='</div>';
       var a=document.getElementById('rh-preview-area'); if(a) a.innerHTML=html;
     }).catch(function(e){ var a=document.getElementById('rh-preview-area'); if(a) a.innerHTML='<div class="banner amber">'+esc(e.message)+'</div>'; });
@@ -2452,7 +2580,7 @@ pub fn render_robinhood_page(dashboard: bool) -> String {
     var msg='PLACE ORDER?\n\n'+o.side.toUpperCase()+' '+o.quantity+' '+o.symbol+' ('+o.type+(o.limit_price?(' @ $'+o.limit_price):'')+', '+o.time_in_force+')\nAccount: '+o.account+' '+o.account_mask+'\n\n'+(t.require_approval===false?'Require my approval is OFF — this submits without asking you here.':'Robinhood human approval is required, so you will confirm/deny in the Robinhood app.')+'\n\nClick OK to approve and submit.';
     if(!confirm(msg)) return;
     var payload={symbol:o.symbol,side:o.side,type:o.type,quantity:o.quantity,time_in_force:o.time_in_force,confirm:'APPROVE'}; if(o.limit_price) payload.limit_price=o.limit_price; if(p.ref_id) payload.ref_id=p.ref_id;
-    try{ var j=await postJson('/api/trading/place',payload); window.rhTradeMsg('Order submitted ('+(j.ref_id||'')+'). '+((j.result_text||'').slice(0,300))+' '+(j.note||''),true); window.__rhPreview=null; await loadAll(true); }
+    try{ var j=await postJson('/api/trading/place',payload); window.rhTradeMsg('Order submitted ('+(j.ref_id||'')+'). '+((j.result_text||'').slice(0,300))+' '+(j.note||''),true); window.__rhPreview=null; if(__prefill){ __prefill=null; window.__tradePrefill=null; try{ if(window.history&&history.replaceState) history.replaceState(null,'',location.pathname); }catch(_e){} } await loadAll(true); }
     catch(e){ window.rhTradeMsg('Order issue: '+e.message,false); await loadAll(true); }
   };
   window.rhCancelOrder=async function(){
@@ -2648,7 +2776,7 @@ pub fn render_robinhood_page(dashboard: bool) -> String {
       });
       html+='</div>';
     }
-    html+='<div class="rh-trade-grid"><div class="rh-trade-box"><h3>Manual equity order</h3><div class="rh-form-grid">';
+    html+='<div class="rh-trade-grid"><div class="rh-trade-box"><h3>Manual equity order</h3><div id="rh-prefill-note"></div><div class="rh-form-grid">';
     html+='<label for="rh-sym">Symbol<input id="rh-sym" placeholder="AAPL" autocomplete="off" spellcheck="false"></label>';
     html+='<label for="rh-side">Side<select id="rh-side"><option value="buy">Buy</option><option value="sell">Sell</option></select></label>';
     html+='<label for="rh-type">Order type<select id="rh-type" onchange="rhTicketType()"><option value="limit">Limit</option><option value="market">Market</option></select></label>';
@@ -2705,6 +2833,7 @@ pub fn render_robinhood_page(dashboard: bool) -> String {
     html+='<div class="rh-catalog" id="rh-tool-catalog"></div>';
     root.innerHTML=html;
     renderCatalog();
+    applyTradePrefill();
   }
   async function loadAll(quiet){
     var root=document.getElementById('rh-page-root');
@@ -2875,7 +3004,7 @@ mod tests {
         assert!(html.contains("updateRobinhoodDot"));
         assert!(html.contains("loadHeaderRobinhood"));
         assert!(html.contains("updateModelsDot"));
-        // Static mode never shows dashboard controls/dots.
+        // Static mode never shows dashboard controls/dots or the live trade prefill.
         let static_opts = PageOptions {
             dashboard: false,
             badge: "7 PLAYS",
@@ -2889,5 +3018,69 @@ mod tests {
         let plain = render_strategy_page(&pb, &rv, None, &static_opts);
         assert!(!plain.contains("id=\"rh-dot\""));
         assert!(!plain.contains("id=\"keys-dot\""));
+    }
+
+    #[test]
+    fn trade_button_prefills_robinhood_ticket_for_dashboard_only() {
+        let pb = json!({
+            "session_date": "2026-12-30",
+            "session_weekday": "Wednesday",
+            "market_regime": {"label": "RISK_ON", "spy": {}},
+            "plays": [{
+                "id": "2026-12-30-01", "rank": 1, "symbol": "NVDA",
+                "direction": "LONG", "style": "BREAKOUT", "slot": "MORNING",
+                "slot_label": "Morning", "timing": "09:30–11:00 ET",
+                "grade": "B", "conviction": 80.0, "thesis": "test",
+                "entry": {"type": "STOP_BREAKOUT", "low": 100.0, "high": 101.0,
+                          "reference": 100.0, "trigger": 100.0},
+                "stop": 95.0, "target_1": 110.0, "target_2": 120.0,
+                "exit_by": "2027-01-06",
+                "sizing_example": {"shares": 3.0, "position_value": 300.0,
+                                   "risk_dollars": 15.0, "account_size": 1000.0, "risk_pct": 1.0}
+            }]
+        });
+        let rv = json!({"plays": []});
+        let links = dashboard_links();
+        let opts = PageOptions {
+            dashboard: true,
+            badge: "7 PLAYS",
+            h1_html: "Test",
+            lede: "Test lede",
+            nav_active: "seven_plays",
+            links: Some(&links),
+            performance: None,
+            status: None,
+        };
+        let html = render_strategy_page(&pb, &rv, None, &opts);
+        assert!(html.contains("class=\"trade-btn\""));
+        assert!(
+            html.contains("/robinhood?trade=1&amp;source=seven_plays&amp;source_label=7%20Plays"),
+            "trade link missing: {html:.0}"
+        );
+        assert!(html.contains("play_id=2026-12-30-01"));
+        assert!(html.contains("symbol=NVDA"));
+        assert!(html.contains("qty=3"));
+        assert!(html.contains("limit=101"));
+        assert!(html.contains("entry_type=STOP_BREAKOUT"));
+        assert!(html.contains("trigger=100"));
+        assert!(html.contains("Prefills the Robinhood ticket"));
+        // Prefill gating code ships on the Robinhood page.
+        let rh = render_robinhood_page(true);
+        assert!(rh.contains("applyTradePrefill"));
+        assert!(rh.contains("findTradeQuote"));
+        assert!(rh.contains("EntryType") || rh.contains("entryType"));
+        // Static saved HTML stays offline-only (no dashboard trading link).
+        let static_opts = PageOptions {
+            dashboard: false,
+            badge: "7 PLAYS",
+            h1_html: "Test",
+            lede: "Test lede",
+            nav_active: "seven_plays",
+            links: None,
+            performance: None,
+            status: None,
+        };
+        let plain = render_strategy_page(&pb, &rv, None, &static_opts);
+        assert!(!plain.contains("class=\"trade-btn\""));
     }
 }
