@@ -129,7 +129,12 @@ summary:hover{color:#fff}
 .tag.neg{color:var(--red);border-color:rgba(251,113,133,.35)}
 .trade-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0 2px}
 .trade-btn{display:inline-flex;align-items:center;gap:5px;padding:6px 11px;border-radius:999px;border:1px solid rgba(52,211,153,.55);background:rgba(52,211,153,.14);color:#d1fae5;font-size:11px;font-weight:850;text-decoration:none;letter-spacing:.02em;white-space:nowrap}
-.trade-btn:hover{background:rgba(52,211,153,.24);border-color:rgba(52,211,153,.8)}
+.trade-btn.trade-ok{border-color:rgba(52,211,153,.55);background:rgba(52,211,153,.14);color:#d1fae5}
+.trade-btn.trade-ok:hover{background:rgba(52,211,153,.24);border-color:rgba(52,211,153,.8)}
+.trade-btn.trade-caution{border-color:rgba(251,191,36,.65);background:rgba(251,191,36,.16);color:#fde68a}
+.trade-btn.trade-caution:hover{background:rgba(251,191,36,.27);border-color:rgba(251,191,36,.9)}
+.trade-btn.trade-warn{border-color:rgba(248,113,113,.75);background:rgba(248,113,113,.17);color:#fecaca}
+.trade-btn.trade-warn:hover{background:rgba(248,113,113,.28);border-color:rgba(248,113,113,.95)}
 .trade-note{font-size:10.5px;color:var(--muted);line-height:1.35}
 .hint{border:1px dashed var(--line);border-radius:10px;padding:7px 8px;background:rgba(7,11,20,.45);margin-top:8px;font-size:10.5px;color:var(--muted);display:flex;gap:8px;align-items:flex-start;justify-content:space-between}
 .hint code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:10px;color:#b9cbe6;word-break:break-all;line-height:1.4}
@@ -598,6 +603,18 @@ fn source_label(key: &str) -> &'static str {
     }
 }
 
+fn trade_risk_tone(grade: &str, verdict: &str) -> (&'static str, &'static str) {
+    let g = grade.trim().to_ascii_uppercase();
+    let v = verdict.trim().to_ascii_uppercase();
+    if g == "C" || matches!(v.as_str(), "NO_GO" | "AVOID") {
+        ("trade-warn", "warning")
+    } else if g == "B" || matches!(v.as_str(), "ADJUST" | "CAUTION") || (v.is_empty() && g != "A") {
+        ("trade-caution", "caution")
+    } else {
+        ("trade-ok", "ok")
+    }
+}
+
 fn render_card(
     play: &Value,
     live: Option<&Value>,
@@ -686,6 +703,8 @@ fn render_card(
         (entry_low + entry_high) / 2.0
     };
     let prefill_qty = if shares >= 1.0 { shares.round() } else { 1.0 };
+    let mind_verdict = s(play, &["mind", "verdict"]).trim().to_ascii_uppercase();
+    let (trade_cls, _trade_level) = trade_risk_tone(grade, &mind_verdict);
     let trade_href = format!(
         "/robinhood?trade=1&source={}&source_label={}&play_id={}&symbol={}&side=buy&type=limit&qty={}&limit={}&entry_type={}&entry_low={}&entry_high={}&trigger={}&stop={}&target_1={}&target_2={}&exit_by={}",
         urlencode(source),
@@ -755,17 +774,49 @@ fn render_card(
     h.push_str("</div>");
 
     if dashboard {
-        let note = if entry_type == "STOP_BREAKOUT" {
+        let verdict_label = if mind_verdict.is_empty() {
+            "no verdict".to_string()
+        } else {
+            mind_verdict.clone()
+        };
+        let risk_note = match trade_cls {
+            "trade-warn" => format!(
+                "Warning: grade {} · Trade Intelligence {} — not a recommended setup; you can still prefill and review manually.",
+                grade, verdict_label
+            ),
+            "trade-caution" => format!(
+                "Caution: grade {} · Trade Intelligence {} — prefill and review extra carefully before approving.",
+                grade, verdict_label
+            ),
+            _ => format!(
+                "Grade {} · Trade Intelligence {} — prefill the Robinhood ticket, preview, then approve.",
+                grade, verdict_label
+            ),
+        };
+        let breakout_note = if entry_type == "STOP_BREAKOUT" {
             format!(
-                "Prefills the Robinhood ticket · breakout: Place stays locked until the preview quote is at/above the {} trigger inside the zone.",
-                pprice(trigger.unwrap_or(entry_low))
+                " Breakout: Place stays locked until the preview quote is at/above the {} trigger (zone {}–{}).",
+                pprice(trigger.unwrap_or(entry_low)),
+                pprice(entry_low),
+                pprice(entry_high)
             )
         } else {
-            "Prefills the Robinhood ticket — preview, then approve. Nothing is placed from this card.".to_string()
+            String::new()
+        };
+        let note = format!(
+            "{} Nothing is placed from this card.{}",
+            risk_note, breakout_note
+        );
+        let trade_title = match trade_cls {
+            "trade-warn" => "Warning: risky setup — you can still prefill the Robinhood ticket and review manually",
+            "trade-caution" => "Caution: review carefully — prefill the Robinhood ticket and preview before approving",
+            _ => "Prefill the manual Robinhood order ticket for this play",
         };
         h.push_str(&format!(
-            "<div class=\"trade-row\"><a class=\"trade-btn\" href=\"{}\" title=\"Prefill the manual Robinhood order ticket for this play\">Trade this play →</a><span class=\"trade-note\">{}</span></div>",
+            "<div class=\"trade-row\"><a class=\"trade-btn {}\" href=\"{}\" title=\"{}\">Trade this play →</a><span class=\"trade-note\">{}</span></div>",
+            trade_cls,
             esc(&trade_href),
+            esc(trade_title),
             esc(&note)
         ));
     }
@@ -3041,6 +3092,7 @@ mod tests {
                 "direction": "LONG", "style": "BREAKOUT", "slot": "MORNING",
                 "slot_label": "Morning", "timing": "09:30–11:00 ET",
                 "grade": "B", "conviction": 80.0, "thesis": "test",
+                "mind": {"verdict": "ADJUST", "headline": "review materials"},
                 "entry": {"type": "STOP_BREAKOUT", "low": 100.0, "high": 101.0,
                           "reference": 100.0, "trigger": 100.0},
                 "stop": 95.0, "target_1": 110.0, "target_2": 120.0,
@@ -3062,7 +3114,14 @@ mod tests {
             status: None,
         };
         let html = render_strategy_page(&pb, &rv, None, &opts);
-        assert!(html.contains("class=\"trade-btn\""));
+        assert!(html.contains("class=\"trade-btn trade-caution\""));
+        assert!(html.contains("Caution: grade B · Trade Intelligence ADJUST"));
+        assert_eq!(trade_risk_tone("A", "GO"), ("trade-ok", "ok"));
+        assert_eq!(trade_risk_tone("B", "GO"), ("trade-caution", "caution"));
+        assert_eq!(trade_risk_tone("A", "ADJUST"), ("trade-caution", "caution"));
+        assert_eq!(trade_risk_tone("B", "ADJUST"), ("trade-caution", "caution"));
+        assert_eq!(trade_risk_tone("C", "GO"), ("trade-warn", "warning"));
+        assert_eq!(trade_risk_tone("A", "NO_GO"), ("trade-warn", "warning"));
         assert!(
             html.contains("/robinhood?trade=1&amp;source=seven_plays&amp;source_label=7%20Plays"),
             "trade link missing: {html:.0}"
@@ -3073,7 +3132,8 @@ mod tests {
         assert!(html.contains("limit=101"));
         assert!(html.contains("entry_type=STOP_BREAKOUT"));
         assert!(html.contains("trigger=100"));
-        assert!(html.contains("Prefills the Robinhood ticket"));
+        assert!(html.contains("Nothing is placed from this card."));
+        assert!(html.contains("Breakout: Place stays locked until the preview quote"));
         // Prefill gating code ships on the Robinhood page.
         let rh = render_robinhood_page(true);
         assert!(rh.contains("applyTradePrefill"));

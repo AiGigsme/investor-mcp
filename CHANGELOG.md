@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.13.2 — 2026-12-30
+
+- **Trade this play button color coding:** the prefill button now reflects the card's
+  risk at a glance: **green** for grade A with a GO Trade Intelligence verdict,
+  **yellow/amber** for caution (grade B, ADJUST/CAUTION verdict, or missing verdict),
+  and **red** for warning (grade C, NO_GO, or AVOID). Each state adds a plain-language
+  note and tooltip (“Caution…” / “Warning: not a recommended setup; you can still
+  prefill and review manually…”) but the button still works for manual prefill and
+  still requires Preview order → Place order — I approve (plus breakout quote lock).
+
 ## 0.13.1 — 2026-12-30
 
 - **Robinhood MCP tool list clarity:** the “What the Robinhood MCP manages” card on
