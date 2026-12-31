@@ -43,6 +43,15 @@ Rules:
 - Be concise and actionable for a 1-7 day horizon. No generic disclaimers and no guarantees.
 - End with a short "Bottom line:" sentence."#;
 
+const PLAY_CHECK_SYSTEM: &str = r#"You are a sharp, skeptical markets research assistant checking ONE saved trade plan for fresh, decision-relevant information.
+
+Rules:
+- Use live web search / latest information when available. Focus on upcoming catalysts, earnings date confirmations, news, analyst actions, regulatory/legal/sector or macro events, and current market sentiment for the plan's symbol and holding window.
+- Be concise (under about 180 words), specific and recent. Include dates or source cues where known and clearly separate fact from speculation. Never invent prices, headlines, earnings dates or citations. If unsure, say what to verify.
+- If you find nothing material, say "Nothing material found." and briefly state what you checked.
+- End with a short "Bottom line:" sentence.
+- Research only, not investment advice."#;
+
 const STRATEGY_SYSTEM: &str = r#"You are a quantitative swing-trading strategist designing rules-based, testable strategies for US-listed stocks and ETFs with a 1-7 calendar day holding period.
 
 Rules:
@@ -751,6 +760,60 @@ pub fn ask_models(
         "context_session_date": context_date,
     });
     format_answers(cfg, "ask", &selected, results, now, extra)
+}
+
+/// Check one saved strategy play with the configured AI models for fresh
+/// catalysts, news, sentiment and risks. Returns the standard answers envelope
+/// (`answers` with content/citations, `errors`, `asked_at_et`, ...).
+pub fn play_ai_check(
+    cfg: &Config,
+    play: &Value,
+    symbol_override: &str,
+    now: f64,
+) -> Result<Value, String> {
+    let symbol = if symbol_override.trim().is_empty() {
+        s(play, &["symbol"])
+    } else {
+        symbol_override.trim()
+    };
+    if symbol.is_empty() {
+        return Err("symbol is required".into());
+    }
+    let selected = models::select_providers(cfg, None)?;
+    let style = s(play, &["style"]);
+    let grade = s(play, &["grade"]);
+    let direction = s(play, &["direction"]);
+    let timing = s(play, &["timing"]);
+    let entry_type = s(play, &["entry", "type"]);
+    let entry_low = f(play, &["entry", "low"]);
+    let entry_high = f(play, &["entry", "high"]);
+    let stop = f(play, &["stop"]);
+    let t1 = f(play, &["target_1"]);
+    let t2 = f(play, &["target_2"]);
+    let exit_by = s(play, &["exit_by"]);
+    let verdict = s(play, &["mind", "verdict"]);
+    let headline = s(play, &["mind", "headline"]);
+    let session = s(play, &["id"]).get(0..10).unwrap_or("");
+    let plan = format!(
+        "symbol={symbol}; id={}; session={session}; direction={direction}; style={style}; grade={grade}; timing={timing}; entry_type={entry_type}; entry_zone=${entry_low:.2}-${entry_high:.2}; stop=${stop:.2}; target1=${t1:.2}; target2=${t2:.2}; exit_by={exit_by}; trade_intelligence={verdict} ({headline})",
+        s(play, &["id"]),
+    );
+    let user = format!(
+        "task=play_ai_check\n\nSAVED PLAN:\n{plan}\n\nCheck the latest public information for {symbol} as it relates to this saved plan. Focus on fresh catalysts/news, earnings date confirmations, analyst actions, regulatory/legal/sector/macro events and sentiment. Note anything that could invalidate or strengthen the plan, with dates/source cues. If there is nothing material, say so explicitly."
+    );
+    let messages = [
+        ChatMessage::system(PLAY_CHECK_SYSTEM),
+        ChatMessage::user(&user),
+    ];
+    let results = chat_results(cfg, &selected, &messages, true);
+    let extra = json!({
+        "symbol": symbol,
+        "play_id": s(play, &["id"]),
+        "strategy_id": s(play, &["strategy_id"]),
+        "plan_summary": plan,
+        "web": true,
+    });
+    format_answers(cfg, "play-check", &selected, results, now, extra)
 }
 
 /// Ask the models for a new, concrete 1-7 day swing strategy (or refine the

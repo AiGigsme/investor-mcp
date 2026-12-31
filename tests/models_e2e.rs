@@ -1227,3 +1227,100 @@ fn opencode_go_provider_uses_session_header_and_deepseek_model() {
     let out = r.to_string();
     assert!(!out.contains(SECRET_OPENCODE));
 }
+
+#[test]
+fn play_ai_check_endpoint_uses_saved_play_and_returns_model_answers() {
+    let fake = FakeServer::start(market_router());
+    let dir = tempdir().unwrap();
+    let env = model_env(&fake, dir.path());
+    let mut cmd = bin_command(&env);
+    cmd.args(["dashboard", "--port", "0"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = cmd.spawn().expect("spawn dashboard");
+    let stdout = child.stdout.take().unwrap();
+    let mut reader = BufReader::new(stdout);
+    let mut url = String::new();
+    for _ in 0..10 {
+        let mut line = String::new();
+        let n = reader.read_line(&mut line).unwrap();
+        assert!(n > 0, "dashboard exited before printing URL");
+        if let Some(u) = line.trim().strip_prefix("7 Plays dashboard: ") {
+            url = u.to_string();
+            break;
+        }
+    }
+    let addr = url
+        .trim_start_matches("http://")
+        .trim_end_matches('/')
+        .to_string();
+    let post = |path: &str, payload: Value| -> (u16, Value, String) {
+        let mut stream = TcpStream::connect(&addr).expect("connect dashboard");
+        stream
+            .set_read_timeout(Some(Duration::from_secs(30)))
+            .unwrap();
+        let body = payload.to_string();
+        let req = format!(
+            "POST {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        stream.write_all(req.as_bytes()).unwrap();
+        let mut buf = String::new();
+        stream.read_to_string(&mut buf).unwrap();
+        let (head, b) = buf.split_once("\r\n\r\n").unwrap_or(("", ""));
+        let status = head
+            .lines()
+            .next()
+            .and_then(|l| l.split_whitespace().nth(1))
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(0);
+        (
+            status,
+            serde_json::from_str(b).unwrap_or(Value::Null),
+            b.to_string(),
+        )
+    };
+    let (status, _, body) = dashboard_request(&addr, "GET", "/api/daily-mover");
+    assert_eq!(status, 200, "{body}");
+    let slate_api: Value = serde_json::from_str(&body).unwrap();
+    let slate = &slate_api["slate"];
+    let play = &slate["plays"][0];
+    let session = slate["session_date"].as_str().unwrap();
+    let play_id = play["id"].as_str().unwrap();
+    let symbol = play["symbol"].as_str().unwrap();
+    let (status, _, page) = dashboard_request(&addr, "GET", "/daily-mover");
+    assert_eq!(status, 200);
+    assert!(page.contains("class=\"ai-check-btn\""));
+    assert!(page.contains("data-symbol=\"") || page.contains("data-symbol"));
+    assert!(page.contains("checkPlayWithAI(this)"));
+
+    let before = chat_calls(&fake);
+    let (status, v, body) = post(
+        "/api/play-ai-check",
+        json!({"symbol": symbol, "strategy_id": "daily_mover", "play_id": play_id, "session_date": session}),
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(v["kind"], "investor-mcp/model-play-check");
+    assert_eq!(v["symbol"], symbol);
+    assert_eq!(v["play_id"], play_id);
+    assert_eq!(v["strategy_id"], "daily_mover");
+    assert_eq!(v["answers"].as_array().unwrap().len(), 3, "{v}");
+    assert!(v["answers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|a| a["ok"] == true));
+    assert_eq!(chat_calls(&fake) - before, 3);
+    assert!(v["plan_summary"].as_str().unwrap().contains(symbol));
+
+    let (status, v, _) = post("/api/play-ai-check", json!({"symbol": ""}));
+    assert_eq!(status, 400);
+    assert!(
+        v["error"].as_str().unwrap().contains("symbol is required"),
+        "{v}"
+    );
+
+    let _ = child.kill();
+    let _ = child.wait();
+}

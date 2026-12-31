@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.15.0 — 2026-12-30
+
+- **Fresh AI check inside each strategy card's “Risk notes, catalysts & sentiment” panel:**
+  - When a play has no sentiment/catalyst scan, the panel now says **“Nothing here yet”**
+    instead of stacking stale/unavailable lines.
+  - When a pre-generated scan exists it is labelled as possibly outdated, and every
+    dashboard card has a **🤖 Ask AI models to check / Check latest with AI models**
+    button inside that panel.
+  - Clicking calls new `POST /api/play-ai-check` with strategy/session/play id; the
+    server loads the saved play plan (entry/stop/targets/timing/exit/verdict), asks
+    all configured AI providers (`research::play_ai_check`) for fresh catalysts,
+    earnings/date confirmations, news, analyst actions, sentiment and invalidating
+    risks with dates/sources, and displays per-model answers, sources, errors and
+    timestamp directly in the panel. If nothing material exists the prompt asks the
+    model to say “Nothing material found.”
+  - Works from 7 Plays, Daily Mover, Ride & Sell, Smalls and Mind Move cards;
+    research-only (no orders), AI output labelled as potentially wrong/stale.
+- **Tests:** 145 unit + 48 integration = 193 pass (new fake-model endpoint test
+  `play_ai_check_endpoint_uses_saved_play_and_returns_model_answers` plus panel/button
+  assertions and JS syntax check). README/guide updated.
+
 ## 0.14.2 — 2026-12-30
 
 - **Fix Core Strategies loading / loading-overlay script:** corrected the broken

@@ -136,6 +136,20 @@ summary:hover{color:#fff}
 .trade-btn.trade-warn{border-color:rgba(248,113,113,.75);background:rgba(248,113,113,.17);color:#fecaca}
 .trade-btn.trade-warn:hover{background:rgba(248,113,113,.28);border-color:rgba(248,113,113,.95)}
 .trade-note{font-size:10.5px;color:var(--muted);line-height:1.35}
+.ai-check{margin-top:9px;border:1px solid rgba(167,139,250,.35);border-radius:10px;padding:8px 9px;background:rgba(167,139,250,.06)}
+.ai-check-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.ai-check-btn{padding:5px 10px;font-size:10.5px;border-radius:999px;border:1px solid rgba(167,139,250,.55);background:rgba(167,139,250,.15);color:#e9d5ff;font-weight:800}
+.ai-check-btn:hover{background:rgba(167,139,250,.26);border-color:rgba(167,139,250,.85)}
+.ai-check-status{font-size:10.5px;color:var(--muted)}
+.ai-check-result{margin-top:8px}
+.ai-check-head{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:11px;margin-bottom:4px}
+.ai-check-meta{font-size:10px;color:var(--muted)}
+.ai-check-answer{border:1px solid var(--line);border-radius:9px;padding:7px 8px;margin-top:6px;background:rgba(7,11,20,.42)}
+.ai-check-answer.fail{border-color:rgba(248,113,113,.4)}
+.ai-check-content{font-size:11px;line-height:1.5;color:#d8e4f5;white-space:pre-wrap}
+.ai-check-cites{font-size:10px;margin-top:4px;word-break:break-word}
+.ai-check-cites a{color:#7dd3fc}
+.ai-check-note{font-size:10px;color:var(--muted);line-height:1.45;margin-top:5px}
 .hint{border:1px dashed var(--line);border-radius:10px;padding:7px 8px;background:rgba(7,11,20,.45);margin-top:8px;font-size:10.5px;color:var(--muted);display:flex;gap:8px;align-items:flex-start;justify-content:space-between}
 .hint code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:10px;color:#b9cbe6;word-break:break-all;line-height:1.4}
 .copy{flex-shrink:0;padding:4px 8px;font-size:10px;border-radius:8px}
@@ -944,65 +958,84 @@ fn render_card(
     );
     h.push_str(&format!("<p><b>Risk:</b> {}</p>", esc(risk_notes)));
     let sent = &play["sentiment"];
-    if !s(sent, &["label"]).is_empty() {
-        h.push_str(&format!(
-            "<p><b>StockTwits:</b> {} (score {:+.2}, {} confidence, {} messages)</p>",
-            esc(s(sent, &["label"])),
-            n(sent, &["score"]),
-            esc(s(sent, &["confidence"])),
-            sent["messages_analyzed"].as_u64().unwrap_or(0)
-        ));
-    } else {
-        h.push_str("<p><b>StockTwits:</b> unavailable for this symbol right now.</p>");
-    }
     let cat = &play["catalysts"];
-    if !s(cat, &["tone_label"]).is_empty() {
-        h.push_str(&format!(
-            "<p><b>Catalyst tone:</b> {} (score {:+.2}) &nbsp; ",
-            esc(s(cat, &["tone_label"])),
-            n(cat, &["tone_score"])
-        ));
-        if let Some(cats) = cat["dominant_catalysts"].as_array() {
-            for c in cats {
-                h.push_str(&format!(
-                    "<span class=\"tag\">{}</span>",
-                    esc(c.as_str().unwrap_or(""))
-                ));
-            }
+    let has_sent = !s(sent, &["label"]).is_empty();
+    let has_cat = !s(cat, &["tone_label"]).is_empty();
+    if !has_sent && !has_cat {
+        h.push_str("<p class=\"muted\"><b>Nothing here yet</b> — no fresh sentiment or catalyst scan for this symbol. Ask the AI models below to check the latest.</p>");
+    } else {
+        h.push_str("<p class=\"muted\" style=\"font-size:10.5px\">Pre-generated scan from the slate build — it can be outdated. Use the AI check below for a fresh look.</p>");
+        if has_sent {
+            h.push_str(&format!(
+                "<p><b>StockTwits:</b> {} (score {:+.2}, {} confidence, {} messages)</p>",
+                esc(s(sent, &["label"])),
+                n(sent, &["score"]),
+                esc(s(sent, &["confidence"])),
+                sent["messages_analyzed"].as_u64().unwrap_or(0)
+            ));
         }
-        h.push_str("</p>");
-        if let Some(heads) = cat["headlines"].as_array() {
-            if !heads.is_empty() {
-                h.push_str("<ul>");
-                for head in heads {
-                    let tone = head["tone"].as_i64().unwrap_or(0);
-                    let tone_cls = if tone > 0 {
-                        "pos"
-                    } else if tone < 0 {
-                        "neg"
-                    } else {
-                        ""
-                    };
-                    let tone_txt = if tone > 0 {
-                        "▲ positive"
-                    } else if tone < 0 {
-                        "▼ negative"
-                    } else {
-                        "• neutral"
-                    };
+        if has_cat {
+            h.push_str(&format!(
+                "<p><b>Catalyst tone:</b> {} (score {:+.2}) &nbsp; ",
+                esc(s(cat, &["tone_label"])),
+                n(cat, &["tone_score"])
+            ));
+            if let Some(cats) = cat["dominant_catalysts"].as_array() {
+                for c in cats {
                     h.push_str(&format!(
-                        "<li><span class=\"tag {}\">{}</span> {} <span style=\"color:var(--muted)\">— {}</span></li>",
-                        tone_cls,
-                        tone_txt,
-                        esc(s(head, &["title"])),
-                        esc(s(head, &["source"]))
+                        "<span class=\"tag\">{}</span>",
+                        esc(c.as_str().unwrap_or(""))
                     ));
                 }
-                h.push_str("</ul>");
+            }
+            h.push_str("</p>");
+            if let Some(heads) = cat["headlines"].as_array() {
+                if !heads.is_empty() {
+                    h.push_str("<ul>");
+                    for head in heads {
+                        let tone = head["tone"].as_i64().unwrap_or(0);
+                        let tone_cls = if tone > 0 {
+                            "pos"
+                        } else if tone < 0 {
+                            "neg"
+                        } else {
+                            ""
+                        };
+                        let tone_txt = if tone > 0 {
+                            "▲ positive"
+                        } else if tone < 0 {
+                            "▼ negative"
+                        } else {
+                            "• neutral"
+                        };
+                        h.push_str(&format!(
+                            "<li><span class=\"tag {}\">{}</span> {} <span style=\"color:var(--muted)\">— {}</span></li>",
+                            tone_cls,
+                            tone_txt,
+                            esc(s(head, &["title"])),
+                            esc(s(head, &["source"]))
+                        ));
+                    }
+                    h.push_str("</ul>");
+                }
             }
         }
-    } else {
-        h.push_str("<p><b>Catalysts:</b> headline scan unavailable right now.</p>");
+    }
+    if dashboard {
+        let session = id.get(0..10).unwrap_or("");
+        let btn_label = if has_sent || has_cat {
+            "Check latest with AI models"
+        } else {
+            "Ask AI models to check"
+        };
+        h.push_str(&format!(
+            "<div class=\"ai-check\" data-ai-check><div class=\"ai-check-row\"><button type=\"button\" class=\"ai-check-btn\" data-symbol=\"{}\" data-strategy=\"{}\" data-play-id=\"{}\" data-session=\"{}\" onclick=\"checkPlayWithAI(this)\">🤖 {}</button><span class=\"ai-check-status\"></span></div><div class=\"ai-check-result\" hidden></div></div>",
+            esc(symbol),
+            esc(source),
+            esc(id),
+            esc(session),
+            esc(btn_label)
+        ));
     }
     h.push_str("</div></details>");
 
@@ -1730,6 +1763,52 @@ pub fn render_strategy_page(
     var text=btn.getAttribute('data-copy')||'';
     function fallback(){ try{ var ta=document.createElement('textarea'); ta.value=text; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); document.body.removeChild(ta); }catch(e){} window.showToast('Copied paper-trade command'); }
     if(navigator.clipboard && navigator.clipboard.writeText){ navigator.clipboard.writeText(text).then(function(){window.showToast('Copied paper-trade command');},fallback); } else { fallback(); }
+  };
+  window.checkPlayWithAI=async function(btn){
+    var box=btn.closest ? btn.closest('.ai-check') : null;
+    if(!box) return;
+    var out=box.querySelector('.ai-check-result'); var status=box.querySelector('.ai-check-status');
+    if(out){ out.hidden=false; out.innerHTML='<div class="ai-check-note">Asking configured AI models for the latest catalysts, news and risks — this can take 15–60 seconds…</div>'; }
+    if(status) status.textContent='';
+    btn.disabled=true; var oldLabel=btn.textContent; btn.textContent='🤖 Checking with AI models…';
+    try{
+      var payload={symbol:btn.getAttribute('data-symbol')||'', strategy_id:btn.getAttribute('data-strategy')||'', play_id:btn.getAttribute('data-play-id')||'', session_date:btn.getAttribute('data-session')||''};
+      var r=await fetch('/api/play-ai-check',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+      var j=null; try{ j=await r.json(); }catch(e){}
+      if(!r.ok || !j || j.ok===false) throw new Error((j&&j.error)||('HTTP '+r.status));
+      var h='<div class="ai-check-head"><b>🤖 AI model check</b><span class="ai-check-meta">'+(j.asked_at_et?esc(j.asked_at_et):'')+'</span></div>';
+      (j.answers||[]).forEach(function(a){
+        if(!a || a.ok===false){
+          h+='<div class="ai-check-answer fail"><div class="ai-check-meta"><b>'+esc((a&&(a.label||a.name))||'Model')+'</b></div><div class="ai-check-note">'+esc((a&&a.error)||'failed')+'</div></div>';
+          return;
+        }
+        h+='<div class="ai-check-answer"><div class="ai-check-meta"><b>'+esc(a.label||a.name||a.provider||'Model')+'</b>'+(a.model?(' · '+esc(a.model)):'')+(a.latency_ms?(' · '+(a.latency_ms/1000).toFixed(1)+'s'):'')+'</div><div class="ai-check-content">'+esc(a.content||'')+'</div>';
+        var cites=a.citations||[];
+        if(cites.length){
+          h+='<div class="ai-check-cites"><b>Sources:</b> ';
+          cites.slice(0,6).forEach(function(c){
+            var url=(typeof c==='string')?c:((c&&(c.url||c.link))||'');
+            if(!url) return;
+            var label=(c&&typeof c==='object'&&c.title)?c.title:url.slice(0,90);
+            h+='<a href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">'+esc(label)+'</a> ';
+          });
+          h+='</div>';
+        }
+        h+='</div>';
+      });
+      if(j.errors && j.errors.length){
+        h+='<div class="ai-check-note">Some models failed: '+esc(j.errors.map(function(e){ return (e.name||e.provider||'model')+': '+(e.error||'failed'); }).join(' · '))+'</div>';
+      }
+      h+='<div class="ai-check-note">'+(j.note?esc(j.note):'Live AI output can be wrong, stale or hallucinate. Verify dates, headlines and sources before acting.')+'</div>';
+      if(out) out.innerHTML=h;
+      btn.textContent='🤖 Check again with AI models';
+      if(status) status.textContent='';
+    }catch(e){
+      if(out) out.innerHTML='<div class="banner amber" style="margin-top:6px">AI check failed: '+esc(e.message)+'</div>';
+      btn.disabled=false; btn.textContent=oldLabel;
+      return;
+    }
+    btn.disabled=false;
   };
   window.refreshPlays=async function(){
     var b=document.getElementById('refresh-btn');
@@ -3256,6 +3335,13 @@ mod tests {
         assert!(html.contains("trigger=100"));
         assert!(html.contains("Nothing is placed from this card."));
         assert!(html.contains("Breakout: Place stays locked until the preview quote"));
+        assert!(html.contains("Nothing here yet"));
+        assert!(html.contains("class=\"ai-check-btn\""));
+        assert!(html.contains("data-symbol=\"NVDA\""));
+        assert!(html.contains("data-strategy=\"seven_plays\""));
+        assert!(html.contains("data-play-id=\"2026-12-30-01\""));
+        assert!(html.contains("checkPlayWithAI(this)"));
+        assert!(html.contains("Ask AI models to check"));
         // Prefill gating code ships on the Robinhood page.
         let rh = render_robinhood_page(true);
         assert!(rh.contains("applyTradePrefill"));

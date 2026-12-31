@@ -612,6 +612,58 @@ fn parse_json_body(body: &str) -> Result<serde_json::Value, String> {
         .map_err(|_| "request body must be JSON".to_string())
 }
 
+fn api_play_ai_check(cfg: &Config, body: &str) -> (u16, serde_json::Value) {
+    let parsed = match parse_json_body(body) {
+        Ok(v) => v,
+        Err(e) => return (400, json!({"ok": false, "error": e})),
+    };
+    let raw_sym = parsed["symbol"].as_str().unwrap_or("").trim();
+    let symbol = if raw_sym.is_empty() {
+        String::new()
+    } else {
+        match crate::robinhood::normalize_symbol(raw_sym) {
+            Ok(s) => s,
+            Err(e) => return (400, json!({"ok": false, "error": e})),
+        }
+    };
+    let play_id = parsed["play_id"].as_str().unwrap_or("").trim();
+    let strategy_raw = parsed["strategy_id"].as_str().unwrap_or("").trim();
+    let session = parsed["session_date"].as_str().unwrap_or("").trim();
+    let mut play = serde_json::Value::Null;
+    if session.len() == 10 {
+        if let Ok(sid) = crate::strategies::normalize_strategy(strategy_raw) {
+            let (path, _) = crate::strategies::session_slate_paths(cfg, sid, session);
+            if let Ok(text) = std::fs::read_to_string(&path) {
+                if let Ok(slate) = serde_json::from_str::<serde_json::Value>(&text) {
+                    if let Some(found) = slate["plays"]
+                        .as_array()
+                        .and_then(|a| a.iter().find(|p| p["id"].as_str() == Some(play_id)))
+                        .cloned()
+                    {
+                        play = found;
+                        if let Some(obj) = play.as_object_mut() {
+                            obj.insert("strategy_id".into(), json!(sid));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if play.is_null() {
+        play = json!({"id": play_id, "symbol": symbol, "strategy_id": strategy_raw});
+    }
+    if play["symbol"].as_str().unwrap_or("").trim().is_empty() && !symbol.is_empty() {
+        play["symbol"] = json!(symbol);
+    }
+    if play["symbol"].as_str().unwrap_or("").trim().is_empty() {
+        return (400, json!({"ok": false, "error": "symbol is required"}));
+    }
+    match crate::research::play_ai_check(cfg, &play, &symbol, now_unix()) {
+        Ok(v) => (200, v),
+        Err(e) => (400, json!({"ok": false, "error": e})),
+    }
+}
+
 fn api_trading_toggle(cfg: &Config, http: &HttpClient, body: &str) -> (u16, serde_json::Value) {
     let parsed = match parse_json_body(body) {
         Ok(v) => v,
@@ -969,6 +1021,11 @@ pub fn serve_dashboard(
                 }
                 ("GET", "/api/knowledge") => {
                     let (status, reason, v) = api_tool(&ctx, "trading_knowledge", "");
+                    respond(&mut stream, status, reason, "application/json", &v.to_string())
+                }
+                ("POST", "/api/play-ai-check") => {
+                    let (status, v) = api_play_ai_check(cfg, &body);
+                    let reason = if status == 200 { "OK" } else { "Bad Request" };
                     respond(&mut stream, status, reason, "application/json", &v.to_string())
                 }
                 ("POST", "/api/trade-check") => {

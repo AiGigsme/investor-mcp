@@ -118,6 +118,12 @@ example, management plan, hard exit) and one shadow-performance ledger:
   5-year daily bars — Multi-Factor Rotation, Risk Parity + Dual Momentum, and Income
   & Hedge Overlay — with current allocations, factor tables, SPY-relative backtests
   (CAGR/vol/Sharpe/max drawdown), methodology and no-order research disclaimer.
+- **Per-play AI check on strategy cards** (`POST /api/play-ai-check`): inside each
+  play's Risk notes, catalysts & sentiment panel, empty scans show "Nothing here yet"
+  with a button to ask configured AI models; existing scans are marked pre-generated.
+  The server loads the saved plan and asks all configured providers for fresh
+  catalysts/news/sentiment/risks with sources; answers appear in the panel. Research
+  only, no orders; AI output can be stale or wrong.
 - **Dashboard activity indicator**: slow page navigations/refreshes (Strategy Summary,
   strategy slates, Core Strategies, Dividend Bank, Robinhood, Trade Intelligence) show an animated
   overlay with spinner/bars/message until the new page arrives.
