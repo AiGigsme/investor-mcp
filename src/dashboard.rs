@@ -1014,12 +1014,12 @@ pub fn serve_dashboard(
                     )
                 }
                 ("GET", "/core") => {
-                    let v = crate::core::build(cfg, http, now_unix());
+                    let v = crate::core::build_cached(cfg, http, now_unix());
                     let html = crate::core_html::render(&v, true, Some(&dashboard_links()));
                     respond(&mut stream, 200, "OK", "text/html; charset=utf-8", &html)
                 }
                 ("GET", "/api/core") => {
-                    let v = crate::core::build(cfg, http, now_unix());
+                    let v = crate::core::build_cached(cfg, http, now_unix());
                     respond(&mut stream, 200, "OK", "application/json", &v.to_string())
                 }
                 ("GET", "/summary") => {

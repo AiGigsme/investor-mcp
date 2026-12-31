@@ -322,7 +322,7 @@ pub(crate) const BUSY_JS: &str = r#"(function(){
   if(!overlay) return;
   var messages={
     '/summary':'Building strategy summary — reading shadow ledgers and daily bars. This can take a moment…',
-    '/':'Loading 7 Plays — generating or refreshing today\\'s slate can take a moment…',
+    '/':'Loading 7 Plays — generating or refreshing today\'s slate can take a moment…',
     '/daily-mover':'Building Daily Mover — scanning movers and replaying history. This can take a moment…',
     '/ride-sell':'Building Ride & Sell — checking earnings dates and price histories. This can take a moment…',
     '/smalls':'Building Smalls — scanning $1–$5 stocks with the mind review. This can take a moment…',

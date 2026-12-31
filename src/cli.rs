@@ -926,7 +926,7 @@ fn cmd_core(rest: &[String]) -> i32 {
     }
     let cfg = Config::from_env();
     let http = HttpClient::new(cfg.http_timeout_secs);
-    let v = crate::core::build(&cfg, &http, now_unix());
+    let v = crate::core::build_cached(&cfg, &http, now_unix());
     let path = crate::performance::strategies_dir(&cfg)
         .join(crate::core::CORE_STRATEGIES_ID)
         .join("latest.html");

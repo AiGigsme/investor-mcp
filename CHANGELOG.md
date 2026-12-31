@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.14.2 — 2026-12-30
+
+- **Fix Core Strategies loading / loading-overlay script:** corrected the broken
+  escaped quote in `BUSY_JS` (`today\\'s` → `today\'s`) that caused an inline
+  JavaScript syntax error on dashboard pages and prevented the loading overlay from
+  working. The **Core Strategies** tab should no longer look frozen while data loads.
+- **Core Strategies cache + fallback:** `/core`, `/api/core` and `investor-mcp core`
+  now use a 5-minute per-user JSON cache (`strategies/core_strategies/latest.json`,
+  owner-only), so reloads are instant; if a live refresh fails or returns no
+  strategies, the last good snapshot is served with a `stale_cache` note instead of
+  hanging/blanking the page. Cache responses carry `cached: true`.
+- Tests: 145 unit + 47 integration = 192 pass; `node --check` clean for the Core
+  inline script; live `/core` verified with no console JS errors.
+
 ## 0.14.1 — 2026-12-30
 
 - **Core Strategies info icons:** every model card on `/core` now has an **ⓘ**

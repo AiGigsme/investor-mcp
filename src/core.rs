@@ -11,7 +11,7 @@ use crate::config::Config;
 use crate::http::HttpClient;
 use crate::indicators::{max_drawdown, mean, std_dev};
 use crate::robinhood;
-use crate::util::{format_eastern, format_iso, now_iso, round_to};
+use crate::util::{format_eastern, format_iso, now_iso, round_to, write_private_atomic};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
@@ -1156,6 +1156,7 @@ pub fn build(cfg: &Config, http: &HttpClient, now: f64) -> Value {
         "ok": true,
         "generated_at": format_iso(now),
         "generated_at_et": format_eastern(now),
+        "generated_unix": now,
         "as_of_date": as_of,
         "currency": "USD",
         "fee_bps_per_turnover": FEE_BPS,
@@ -1168,6 +1169,50 @@ pub fn build(cfg: &Config, http: &HttpClient, now: f64) -> Value {
         "errors": errors,
         "generated_at_iso": now_iso()
     })
+}
+
+const CACHE_TTL_SECS: f64 = 300.0;
+
+fn cache_path(cfg: &Config) -> std::path::PathBuf {
+    crate::performance::strategies_dir(cfg)
+        .join(CORE_STRATEGIES_ID)
+        .join("latest.json")
+}
+
+/// Build with a short-lived per-user disk cache so reloading `/core` is instant
+/// and a transient public-data slowdown falls back to the last good snapshot.
+pub fn build_cached(cfg: &Config, http: &HttpClient, now: f64) -> Value {
+    let path = cache_path(cfg);
+    let cached: Option<Value> = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .filter(|v| v["ok"] == true && v["strategies"].as_array().is_some_and(|a| !a.is_empty()));
+    if let Some(v) = &cached {
+        if let Some(t) = v["generated_unix"].as_f64() {
+            if now - t >= -1.0 && now - t < CACHE_TTL_SECS {
+                let mut out = v.clone();
+                out["cached"] = json!(true);
+                return out;
+            }
+        }
+    }
+    let fresh = build(cfg, http, now);
+    let has_strategies = fresh["strategies"]
+        .as_array()
+        .is_some_and(|a| !a.is_empty());
+    if has_strategies {
+        if let Ok(body) = serde_json::to_string_pretty(&fresh) {
+            let _ = write_private_atomic(&path, body.as_bytes());
+        }
+        return fresh;
+    }
+    if let Some(mut old) = cached {
+        old["stale_cache"] = json!(true);
+        old["cache_note"] =
+            json!("Live refresh unavailable — showing the last saved Core Strategies snapshot.");
+        return old;
+    }
+    fresh
 }
 
 #[cfg(test)]
