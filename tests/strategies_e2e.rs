@@ -2559,6 +2559,9 @@ fn core_strategies_page_api_and_cli_return_three_models() {
         "Income &amp; Hedge Overlay",
         "Current target allocation",
         "Research, not advice.",
+        "Walk Me Through It",
+        "core-walk-modal",
+        "core-walk-data",
     ] {
         assert!(body.contains(needle), "missing {needle}");
     }
@@ -2582,7 +2585,15 @@ fn core_strategies_page_api_and_cli_return_three_models() {
     for st in strategies {
         assert!(st["metrics"]["cagr_pct"].is_number(), "{st}");
         assert!(st["benchmark"]["cagr_pct"].is_number(), "{st}");
-        assert!(!st["allocation"].as_array().unwrap().is_empty(), "{st}");
+        let alloc = st["allocation"].as_array().unwrap();
+        assert!(!alloc.is_empty(), "{st}");
+        assert!(
+            alloc
+                .iter()
+                .filter(|a| a["symbol"] != "CASH")
+                .all(|a| a["price"].as_f64().unwrap_or(0.0) > 0.0),
+            "{st}"
+        );
         assert!(!st["universe"].as_array().unwrap().is_empty(), "{st}");
         assert!(!st["methodology"].as_str().unwrap().is_empty());
     }

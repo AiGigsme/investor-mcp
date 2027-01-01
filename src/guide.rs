@@ -117,7 +117,10 @@ example, management plan, hard exit) and one shadow-performance ledger:
   three long-only, monthly-rebalanced systematic ETF research models from public
   5-year daily bars — Multi-Factor Rotation, Risk Parity + Dual Momentum, and Income
   & Hedge Overlay — with current allocations, factor tables, SPY-relative backtests
-  (CAGR/vol/Sharpe/max drawdown), methodology and no-order research disclaimer.
+  (CAGR/vol/Sharpe/max drawdown), methodology and no-order research disclaimer. Each
+  card has an **ⓘ** guide and **Walk Me Through It** 5-step modal (what it is, how it
+  works, current holdings, amount-to-dollar/whole-share planner with approval-gated
+  Robinhood ticket prefill links, and monthly rebalance/risk checklist).
 - **Per-play AI check on strategy cards** (`POST /api/play-ai-check`): inside each
   play's Risk notes, catalysts & sentiment panel, empty scans show "Nothing here yet"
   with a button to ask configured AI models; existing scans are marked pre-generated.

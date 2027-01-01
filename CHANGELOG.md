@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.15.1 — 2027-01-01
+
+- **“🚶 Walk Me Through It” button on every Core Strategy card** (`/core`): opens a
+  5-step interactive walkthrough modal:
+  1. **What it is** — plain explanation, current regime, quick backtest numbers vs SPY.
+  2. **How it works** — model rules, assumptions and rebalance/cost notes.
+  3. **What it holds now** — current target allocation with weights and reference prices.
+  4. **Put it in play** — enter an amount (default $10,000), see target dollars and
+     approximate whole shares per ETF (rounded down, remainder cash) and click
+     **Prefill ticket →** for each ETF to open the approval-gated Robinhood ticket
+     prefilled with symbol/quantity/limit at the last close; Preview + explicit approval
+     still required, and core models remain research-only/not auto-traded.
+  5. **Keep it on track** — monthly use checklist, risks and limitations.
+- Allocation JSON now includes `price` and `price_date` for each non-cash holding so
+  the walkthrough can compute share estimates and prefill links.
+- Cache snapshots now carry `schema_version: 2`; older snapshots without prices are ignored
+  and rebuilt immediately instead of showing `n/a` prices for up to 5 minutes after upgrade.
+- Tests updated (146 unit + 48 integration = 194 total pass).
+
 ## 0.15.0 — 2026-12-30
 
 - **Fresh AI check inside each strategy card's “Risk notes, catalysts & sentiment” panel:**

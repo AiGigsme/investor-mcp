@@ -850,14 +850,23 @@ fn run_backtest(
 }
 
 fn allocation_json(aligned: &Aligned, weights: &[f64], names: &HashMap<String, String>) -> Value {
+    let last = aligned.dates.len().saturating_sub(1);
     let mut rows: Vec<Value> = Vec::new();
     for (i, w) in weights.iter().enumerate() {
         if *w > 0.0001 {
             let sym = &aligned.symbols[i];
+            let price = aligned
+                .closes
+                .get(i)
+                .and_then(|c| c.get(last))
+                .copied()
+                .unwrap_or(0.0);
             rows.push(json!({
                 "symbol": sym,
                 "name": names.get(sym).cloned().unwrap_or_else(|| sym.clone()),
-                "weight_pct": round_to(w * 100.0, 2)
+                "weight_pct": round_to(w * 100.0, 2),
+                "price": round_to(price, 4),
+                "price_date": aligned.dates.get(last).cloned().unwrap_or_default()
             }));
         }
     }
@@ -866,7 +875,9 @@ fn allocation_json(aligned: &Aligned, weights: &[f64], names: &HashMap<String, S
         rows.push(json!({
             "symbol": "CASH",
             "name": "Cash / T-bill reserve",
-            "weight_pct": round_to((1.0 - total).max(0.0) * 100.0, 2)
+            "weight_pct": round_to((1.0 - total).max(0.0) * 100.0, 2),
+            "price": Value::Null,
+            "price_date": Value::Null
         }));
     }
     Value::Array(rows)
@@ -1154,6 +1165,7 @@ pub fn build(cfg: &Config, http: &HttpClient, now: f64) -> Value {
 
     json!({
         "ok": true,
+        "schema_version": CACHE_SCHEMA_VERSION,
         "generated_at": format_iso(now),
         "generated_at_et": format_eastern(now),
         "generated_unix": now,
@@ -1172,6 +1184,15 @@ pub fn build(cfg: &Config, http: &HttpClient, now: f64) -> Value {
 }
 
 const CACHE_TTL_SECS: f64 = 300.0;
+/// Bump whenever `allocation` rows gain fields the dashboard depends on, so an
+/// upgrade never serves an old-schema snapshot for up to 5 minutes.
+const CACHE_SCHEMA_VERSION: u64 = 2;
+
+fn cache_compatible(v: &Value) -> bool {
+    v["ok"] == true
+        && v["schema_version"].as_u64() == Some(CACHE_SCHEMA_VERSION)
+        && v["strategies"].as_array().is_some_and(|a| !a.is_empty())
+}
 
 fn cache_path(cfg: &Config) -> std::path::PathBuf {
     crate::performance::strategies_dir(cfg)
@@ -1186,7 +1207,7 @@ pub fn build_cached(cfg: &Config, http: &HttpClient, now: f64) -> Value {
     let cached: Option<Value> = std::fs::read_to_string(&path)
         .ok()
         .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        .filter(|v| v["ok"] == true && v["strategies"].as_array().is_some_and(|a| !a.is_empty()));
+        .filter(cache_compatible);
     if let Some(v) = &cached {
         if let Some(t) = v["generated_unix"].as_f64() {
             if now - t >= -1.0 && now - t < CACHE_TTL_SECS {
@@ -1218,6 +1239,25 @@ pub fn build_cached(cfg: &Config, http: &HttpClient, now: f64) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn old_schema_core_cache_is_not_served() {
+        let current = json!({
+            "ok": true,
+            "schema_version": CACHE_SCHEMA_VERSION,
+            "strategies": [{"id": "multi_factor", "allocation": [{"symbol": "SPY", "price": 500.0}]}]
+        });
+        assert!(cache_compatible(&current));
+        let mut old = current.clone();
+        old["schema_version"] = json!(1);
+        assert!(!cache_compatible(&old));
+        let mut missing = current.clone();
+        missing.as_object_mut().unwrap().remove("schema_version");
+        assert!(!cache_compatible(&missing));
+        assert!(!cache_compatible(
+            &json!({"ok": true, "schema_version": CACHE_SCHEMA_VERSION, "strategies": []})
+        ));
+    }
 
     #[test]
     fn percentile_rank_orders_higher_and_lower_correctly() {

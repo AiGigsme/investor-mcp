@@ -51,7 +51,34 @@ const CORE_CSS: &str = r#"
 .core-info-sec ul{margin:3px 0 0;padding-left:18px;font-size:12px;line-height:1.55;color:#d8e4f5}
 .core-info-sec li{margin-bottom:4px}
 .core-info-sec.risk h4{color:var(--amber)}
-@media print{.core-info-btn{display:none}.core-card,.core-disclaimer{border-color:#bbb;background:#fff;color:#111}.core-table th,.core-table td{color:#111}}
+.core-walk-btn{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;margin-left:6px;font-size:10px;border-radius:999px;border:1px solid rgba(52,211,153,.55);background:rgba(52,211,153,.12);color:#d1fae5;font-weight:850;vertical-align:middle;white-space:nowrap}
+.core-walk-btn:hover{background:rgba(52,211,153,.24);border-color:rgba(52,211,153,.85)}
+.core-walk-card{max-width:820px;max-height:calc(100vh - 70px);overflow:auto}
+.core-walk-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:8px}
+.core-walk-head h2{margin:3px 0 0;font-size:21px;letter-spacing:-.01em}
+.core-walk-steps{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0 10px}
+.core-walk-dot{font-size:9.5px;font-weight:800;letter-spacing:.03em;padding:3px 8px;border-radius:999px;border:1px solid var(--line);color:var(--muted);background:rgba(148,163,184,.06)}
+.core-walk-dot.on{color:#04221a;background:linear-gradient(135deg,var(--green),#22d3ee);border-color:transparent}
+.core-walk-body{font-size:12.5px;line-height:1.55;color:#d8e4f5}
+.core-walk-body p{margin:0 0 7px}
+.core-walk-body ul{margin:4px 0 8px;padding-left:18px}
+.core-walk-body li{margin-bottom:4px}
+.core-walk-sec{border-top:1px solid var(--line);padding-top:9px;margin-top:9px}
+.core-walk-sec h4{margin:0 0 4px;font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:#bfdbfe}
+.core-walk-table{width:100%;border-collapse:collapse;font-size:11.5px;margin:8px 0;min-width:560px}
+.core-walk-table th{font-size:9px;text-transform:uppercase;letter-spacing:.07em;color:var(--muted);text-align:right;padding:4px 6px;border-bottom:1px solid var(--line)}
+.core-walk-table th:first-child,.core-walk-table td:first-child{text-align:left}
+.core-walk-table td{text-align:right;padding:6px;border-bottom:1px dashed rgba(148,163,184,.15);vertical-align:top}
+.core-walk-table td:first-child{text-align:left}
+.core-walk-scroll{overflow-x:auto}
+.core-walk-ticket-link{display:inline-block;padding:3px 8px;border-radius:999px;border:1px solid rgba(52,211,153,.55);background:rgba(52,211,153,.12);color:#d1fae5;text-decoration:none;font-size:10.5px;font-weight:800;white-space:nowrap}
+.core-walk-ticket-link:hover{background:rgba(52,211,153,.24)}
+.core-walk-amount{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:7px 0}
+.core-walk-amount input{width:140px;background:#070d18;border:1px solid var(--line);color:var(--text);border-radius:9px;padding:7px 9px;font-size:13px}
+.core-walk-summary{font-size:11.5px;color:#cbd7ec;margin:5px 0 3px}
+.core-walk-nav{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:12px;border-top:1px solid var(--line);padding-top:10px}
+.core-walk-nav .core-info-meta{margin:0 auto}
+@media print{.core-info-btn,.core-walk-btn{display:none}.core-card,.core-disclaimer{border-color:#bbb;background:#fff;color:#111}.core-table th,.core-table td{color:#111}}
 "#;
 
 fn esc(s: &str) -> String {
@@ -311,7 +338,11 @@ fn render_strategy(st: &Value) -> String {
     h.push_str(&esc(id));
     h.push_str("')\" title=\"What is this? How it works / how to use it\" aria-label=\"About ");
     h.push_str(&esc(s(st, "name")));
-    h.push_str("\">ⓘ</button></div><span class=\"core-badge ");
+    h.push_str(
+        "\">ⓘ</button><button type=\"button\" class=\"core-walk-btn\" onclick=\"openCoreWalk('",
+    );
+    h.push_str(&esc(id));
+    h.push_str("')\" title=\"Step-by-step walkthrough: what it is, how it works, current holdings, how to put it in play\">🚶 Walk Me Through It</button></div><span class=\"core-badge ");
     h.push_str(regime_cls);
     h.push_str("\">");
     h.push_str(&esc(s(&st["regime"], "label")));
@@ -430,6 +461,10 @@ fn render_info_modal(data: &Value) -> String {
     h
 }
 
+fn render_walk_modal() -> String {
+    r#"<div class="modal" id="core-walk-modal" hidden role="dialog" aria-modal="true" aria-label="Core strategy walkthrough"><div class="modal-card core-walk-card"><div class="core-walk-head"><div><span class="core-badge">🚶 Walk Me Through It</span><h2 id="core-walk-title">Strategy walkthrough</h2></div><button type="button" class="core-info-close" onclick="closeCoreWalk()">✕ Close</button></div><div id="core-walk-body"></div><div class="core-walk-nav"><button type="button" id="core-walk-back" onclick="walkStep(-1)">← Back</button><span id="core-walk-step" class="core-info-meta"></span><button type="button" class="primary" id="core-walk-next" onclick="walkStep(1)">Next →</button></div></div></div>"#.to_string()
+}
+
 pub fn render(data: &Value, dashboard: bool, links: Option<&HashMap<String, String>>) -> String {
     let owned_links;
     let links = match links {
@@ -513,6 +548,16 @@ pub fn render(data: &Value, dashboard: bool, links: Option<&HashMap<String, Stri
     html.push_str("<footer class=\"foot\"><div><b>Method summary:</b> monthly signals from 63/126-day momentum, 100-day trend and 63-day realized volatility; inverse-vol weights capped at 50%; 21-trading-day rebalance; 5 bps turnover cost. See each model’s Method details.</div></footer>");
     html.push_str("</div>");
     html.push_str(&render_info_modal(data));
+    html.push_str(&render_walk_modal());
+    let walk_data = serde_json::json!({
+        "as_of_date": data["as_of_date"],
+        "strategies": data["strategies"],
+    });
+    let walk_json = walk_data.to_string().replace("</", "<\\/");
+    html.push_str(&format!(
+        "<script type=\"application/json\" id=\"core-walk-data\">{}</script>",
+        walk_json
+    ));
     if dashboard {
         html.push_str("<script>");
         html.push_str(BUSY_JS);
@@ -530,9 +575,97 @@ pub fn render(data: &Value, dashboard: bool, links: Option<&HashMap<String, Stri
     var m=document.getElementById('core-info-modal'); if(!m) return;
     m.hidden=true; document.body.style.overflow='';
   };
-  document.addEventListener('keydown',function(e){ if(e.key==='Escape') window.closeCoreInfo(); });
+  document.addEventListener('keydown',function(e){ if(e.key==='Escape'){ window.closeCoreWalk(); window.closeCoreInfo(); } });
   var m=document.getElementById('core-info-modal');
   if(m){ m.addEventListener('click',function(e){ if(e.target===m) window.closeCoreInfo(); }); }
+  var wm=document.getElementById('core-walk-modal');
+  if(wm){ wm.addEventListener('click',function(e){ if(e.target===wm) window.closeCoreWalk(); }); }
+  function walkEsc(v){ return String(v==null?'':v).replace(/[&<>"']/g,function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+  function walkUsd(x){ if(x==null||!isFinite(Number(x))) return '—'; return '$'+Number(x).toLocaleString('en-US',{maximumFractionDigits:2,minimumFractionDigits:2}); }
+  function walkList(items){ var a=items||[]; if(!a.length) return ''; return '<ul>'+a.map(function(x){return '<li>'+walkEsc(x)+'</li>';}).join('')+'</ul>'; }
+  function walkData(){ try{ return JSON.parse(document.getElementById('core-walk-data').textContent||'{}'); }catch(e){ return {strategies:[]}; } }
+  function walkStrategy(id){ var d=walkData(); return (d.strategies||[]).find(function(s){return s.id===id;}); }
+  var __walk={id:null,step:0,amount:10000};
+  var WALK_LABELS=['What it is','How it works','What it holds now','Put it in play','Keep it on track'];
+  window.openCoreWalk=function(id){
+    var st=walkStrategy(id); if(!st) return;
+    __walk={id:id,step:0,amount:10000};
+    var m=document.getElementById('core-walk-modal'); if(!m) return;
+    m.hidden=false; document.body.style.overflow='hidden'; renderCoreWalk();
+  };
+  window.closeCoreWalk=function(){
+    var m=document.getElementById('core-walk-modal'); if(!m) return;
+    m.hidden=true; document.body.style.overflow=''; __walk.id=null;
+  };
+  window.walkStep=function(delta){
+    if(!__walk.id) return;
+    var next=__walk.step+delta;
+    if(next>=WALK_LABELS.length){ window.closeCoreWalk(); return; }
+    __walk.step=Math.max(0,next); renderCoreWalk();
+  };
+  window.walkSetAmount=function(v){
+    var n=Number(String(v||'').replace(/[^0-9.]/g,''));
+    __walk.amount=(isFinite(n)&&n>0)?n:0;
+    renderWalkTickets();
+  };
+  function renderWalkTickets(){
+    var box=document.getElementById('core-walk-tickets'); var st=walkStrategy(__walk.id); if(!box||!st) return;
+    var alloc=st.allocation||[], amount=__walk.amount||0, data=walkData();
+    var linkCount=0;
+    var rows=alloc.map(function(a){
+      var w=Number(a.weight_pct||0), dollars=amount*w/100, price=Number(a.price||0), sym=a.symbol||'';
+      var shares=0;
+      if(sym!=='CASH' && price>0){ shares=Math.floor(dollars/price); }
+      var action='';
+      if(sym!=='CASH'){
+        if(price>0 && shares>=1){
+          var url='/robinhood?trade=1&source=core_'+encodeURIComponent(st.id)+'&source_label='+encodeURIComponent(st.name)+'&play_id='+encodeURIComponent('core-'+st.id+'-'+sym)+'&symbol='+encodeURIComponent(sym)+'&side=buy&type=limit&qty='+shares+'&limit='+encodeURIComponent(price.toFixed(2));
+          action='<a class="core-walk-ticket-link" href="'+url+'">Prefill ticket →</a>';
+          linkCount++;
+        } else if(price>0){ action='<span class="core-info-meta">below 1 share</span>'; }
+      }
+      return '<tr><td><b>'+walkEsc(sym)+'</b><div class="core-info-meta">'+walkEsc(a.name||'')+'</div></td><td>'+w.toFixed(1)+'%</td><td>'+walkUsd(dollars)+'</td><td>'+(sym==='CASH'?'—':(price>0?walkUsd(price):'n/a'))+'</td><td>'+(sym==='CASH'?'cash':(shares>=1?(shares+' sh'):'—'))+'</td><td>'+action+'</td></tr>';
+    }).join('');
+    var none=linkCount===0?'<div class="banner amber" style="margin:6px 0"><b>No ETF ticket to prefill.</b> The model currently wants cash, or this example amount is too small to buy one whole share of any target ETF. If the model is defensive, staying in cash/T-bills is the action — wait for the next monthly rebalance signal.</div>':'';
+    box.innerHTML=none+'<div class="core-walk-summary">Model target for <b>'+walkUsd(amount)+'</b> · weights from the current allocation. Whole shares rounded down; uninvested remainder stays cash.</div><div class="core-walk-scroll"><table class="core-walk-table"><thead><tr><th>ETF</th><th>Target</th><th>Dollars</th><th>Ref price</th><th>Whole shares</th><th>Action</th></tr></thead><tbody>'+rows+'</tbody></table></div><div class="core-info-meta">Ref price = last daily close ('+walkEsc(data.as_of_date||'')+'). “Prefill ticket” opens the approval-gated Robinhood ticket with symbol, whole-share quantity and a limit at that close. You must still Preview order and Place order — I approve, and review live prices/your own limit. Core models are research, not advice and not auto-traded.</div>';
+  }
+  function renderCoreWalk(){
+    var st=walkStrategy(__walk.id); var m=document.getElementById('core-walk-modal'); if(!st||!m) return;
+    var body=document.getElementById('core-walk-body'); var title=document.getElementById('core-walk-title');
+    if(title) title.textContent=st.name+' · Walk Me Through It';
+    var info=st.info||{}, reg=st.regime||{}, met=st.metrics||{}, bench=st.benchmark||{};
+    var steps='<div class="core-walk-steps">'+WALK_LABELS.map(function(l,i){ return '<span class="core-walk-dot'+(i===__walk.step?' on':'')+'">'+(i+1)+'. '+walkEsc(l)+'</span>'; }).join('')+'</div>';
+    var html=steps; var i=__walk.step;
+    if(i===0){
+      html+='<p><b>'+walkEsc(st.name)+'</b> <span class="core-badge">'+walkEsc(st.badge||'')+'</span></p>';
+      html+='<p>'+walkEsc(info.what||st.description||'')+'</p>';
+      html+='<div class="core-walk-sec"><h4>Right now</h4><p><b>Regime:</b> '+walkEsc(reg.label||'—')+' · <b>Rebalance:</b> '+walkEsc(st.rebalance||'—')+' · <b>Benchmark:</b> SPY</p><p>'+walkEsc(reg.note||'')+'</p></div>';
+      html+='<div class="core-walk-sec"><h4>Quick numbers (backtest vs SPY)</h4><p>CAGR <b>'+Number(met.cagr_pct||0).toFixed(2)+'%</b> vs SPY '+Number(bench.cagr_pct||0).toFixed(2)+'% · volatility '+Number(met.volatility_pct||0).toFixed(2)+'% · Sharpe '+Number(met.sharpe||0).toFixed(2)+' · max drawdown '+Number(met.max_drawdown_pct||0).toFixed(2)+'%.</p></div>';
+      html+='<p class="core-info-meta">This is a transparent research model in the style of institutional factor / risk-parity / hedged-income approaches — not a JPMorgan proprietary product, not a forecast, and nothing is auto-traded.</p>';
+    } else if(i===1){
+      html+='<div class="core-walk-sec"><h4>How the model decides</h4>'+walkList(info.how)+'</div>';
+      html+='<div class="core-walk-sec"><h4>Rules &amp; assumptions</h4><p>'+walkEsc(st.methodology||'')+'</p></div>';
+      html+='<p class="core-info-meta">Daily closes from public market data; monthly 21-trading-day rebalance; 5 bps modeled turnover cost; no taxes, fund fees, dividends or extra slippage modeled.</p>';
+    } else if(i===2){
+      var alloc=st.allocation||[];
+      html+='<div class="core-walk-sec"><h4>Current target allocation — '+walkEsc(reg.label||'')+'</h4><table class="core-walk-table"><thead><tr><th>Holding</th><th>Target weight</th><th>Ref price</th></tr></thead><tbody>'+alloc.map(function(a){ return '<tr><td><b>'+walkEsc(a.symbol||'')+'</b><div class="core-info-meta">'+walkEsc(a.name||'')+'</div></td><td>'+Number(a.weight_pct||0).toFixed(1)+'%</td><td>'+(a.symbol==='CASH'?'—':walkUsd(a.price))+'</td></tr>'; }).join('')+'</tbody></table><p>'+walkEsc(reg.note||'')+'</p></div>';
+      html+='<div class="core-walk-sec"><h4>What the table means</h4><p>The model is long-only and rebalances monthly. Weights are targets, not guaranteed fills. If an asset fails the model filter it is absent or replaced by cash; the model does not short or use leverage.</p></div>';
+    } else if(i===3){
+      html+='<div class="core-walk-sec"><h4>Put it in play (manual, approval-gated)</h4><p>Enter the amount you want to allocate. The model weights are converted into target dollars and approximate whole shares. This is an allocation example for your own review — not a recommendation or auto-order.</p><div class="core-walk-amount"><label for="core-walk-amount"><b>Amount to allocate $</b></label><input id="core-walk-amount" type="number" min="0" step="100" value="'+Number(__walk.amount||0)+'" oninput="walkSetAmount(this.value)"><span class="core-info-meta">Default $10,000 example</span></div><div id="core-walk-tickets"></div></div>';
+      html+='<div class="core-walk-sec"><h4>If you choose to act</h4><ul><li>Click <b>Prefill ticket →</b> for each ETF; it opens the Robinhood tab with symbol, quantity and a limit at the last close.</li><li>Review live quote/limit and click <b>Preview order</b>, then <b>Place order — I approve</b> (Robinhood human approval may also be required).</li><li>Keep the cash remainder in the account; fractional shares and tax lots are not modeled here.</li></ul></div>';
+    } else {
+      html+='<div class="core-walk-sec"><h4>How to use it month to month</h4>'+walkList(info.use)+'</div>';
+      html+='<div class="core-walk-sec"><h4>Risks &amp; limitations</h4>'+walkList(info.risks)+'</div>';
+      html+='<div class="core-walk-sec"><h4>Rebalance checklist</h4><ul><li>Refresh the model page; read the regime label and new target weights.</li><li>Compare current portfolio weights with target weights; decide whether drift justifies trading costs/taxes.</li><li>Place any trades manually through the approval-gated Robinhood ticket and keep records.</li><li>If the model holds cash or flips defensive, respect the risk reason — don’t override it with hope.</li></ul></div>';
+      html+='<p class="core-info-meta">Research and education only — not investment, tax or legal advice. Past backtests do not predict future results.</p>';
+    }
+    if(body) body.innerHTML=html;
+    if(i===3) renderWalkTickets();
+    var back=document.getElementById('core-walk-back'); var next=document.getElementById('core-walk-next'); var stepTxt=document.getElementById('core-walk-step');
+    if(back) back.disabled=(i===0);
+    if(next) next.textContent=(i===WALK_LABELS.length-1?'Finish ✓':'Next →');
+    if(stepTxt) stepTxt.textContent=(i+1)+' of '+WALK_LABELS.length+' · '+WALK_LABELS[i];
+  }
 })();
 </script>
 </body></html>"#);
@@ -559,7 +692,7 @@ mod tests {
                 "rebalance": "Monthly (21 trading days)",
                 "regime": {"label": "3 selected", "note": "Current picks: SPY", "risk_on": true},
                 "universe": [{"symbol":"SPY","name":"S&P 500 ETF","class":"US large cap","mom3_pct":1.0,"mom6_pct":5.0,"trend_pct":2.0,"vol_pct":10.0,"score_100":80.0,"eligible":true,"selected":true,"weight_pct":60.0}],
-                "allocation": [{"symbol":"SPY","name":"S&P 500 ETF","weight_pct":60.0},{"symbol":"CASH","name":"Cash / T-bill reserve","weight_pct":40.0}],
+                "allocation": [{"symbol":"SPY","name":"S&P 500 ETF","weight_pct":60.0,"price":500.0,"price_date":"2026-12-30"},{"symbol":"CASH","name":"Cash / T-bill reserve","weight_pct":40.0,"price":null,"price_date":null}],
                 "info": {"what":"what text","how":["how one","how two"],"use":["use one"],"risks":["risk one"]},
                 "metrics": {"cagr_pct": 8.0,"total_return_pct": 20.0,"volatility_pct": 11.0,"sharpe": 0.7,"max_drawdown_pct": -9.0,"start_date":"2023-01-01","end_date":"2026-12-30","trading_days":1000,"rebalances":30,"avg_turnover_pct":25.0},
                 "benchmark": {"cagr_pct": 10.0,"total_return_pct": 25.0,"volatility_pct": 15.0,"sharpe": 0.6,"max_drawdown_pct": -12.0}
@@ -582,5 +715,15 @@ mod tests {
         assert!(html.contains("Risks &amp; limitations"));
         assert!(html.contains("openCoreInfo"));
         assert!(html.contains("closeCoreInfo"));
+        assert!(html.contains("class=\"core-walk-btn\""));
+        assert!(html.contains("openCoreWalk('multi_factor')"));
+        assert!(html.contains("Walk Me Through It"));
+        assert!(html.contains("id=\"core-walk-modal\""));
+        assert!(html.contains("id=\"core-walk-data\""));
+        assert!(html.contains("openCoreWalk"));
+        assert!(html.contains("walkSetAmount"));
+        assert!(html.contains("renderWalkTickets"));
+        assert!(html.contains("No ETF ticket to prefill"));
+        assert!(html.contains("Keep it on track"));
     }
 }
